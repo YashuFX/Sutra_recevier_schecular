@@ -1,0 +1,144 @@
+// Sutra Scheduler — proposed architecture (CUED_SEARCH_AND_TRACK)
+// Eraser diagram-as-code: Flow chart. Paste into app.eraser.io → Diagram → Flow chart, or render through the Eraser MCP.
+
+title Sutra Scheduler — Proposed Architecture
+direction right
+colorMode pastel
+styleMode shadow
+typeface clean
+
+// ── 1. Operator ─────────────────────────────────────────────
+Operator Layer M10 [color: green] {
+  Console [icon: monitor, label: "Next.js Operator Console"]
+  Config [icon: settings, label: "Configuration"]
+  Experiment [icon: folder, label: "Experiment Management"]
+  Run Control [icon: play-circle, label: "Propagate · Initialize · Start T0 · Pause · Stop"]
+  Timeline [icon: bar-chart-2, label: "Gantt · one row per pass"]
+  Clock View [icon: clock, label: "UTC · MET · frame k"]
+}
+
+// ── 2. Control plane ────────────────────────────────────────
+Control Plane FastAPI seconds [color: teal] {
+  Experiment Controller [icon: sliders, label: "Experiment Controller · state machine"]
+  TLE Ingest [icon: download, label: "TLE Ingest & Reconcile"]
+  Propagator [icon: globe, label: "SGP4 Propagator M1"]
+  Fence FOV [icon: crosshair, label: "Fence & FOV Check"]
+  Cue Box [icon: target, label: "Pass Index & Cue Box"]
+  Task Manager [icon: list, label: "Task Manager M2"]
+}
+
+// ── 3. Tier 1 ───────────────────────────────────────────────
+Tier 1 Mission Planner every 5 s [color: green] {
+  Candidates [label: "Candidate Collection"]
+  Eligibility [label: "Eligibility & Experiment Filter"]
+  Scoring [label: "Scoring & Priority Ranking"]
+  Admission [label: "Admission · beam budget 140 / 7 per object"]
+  Defer [label: "Defer · WAITING_FOR_BEAM"]
+}
+
+// ── Persistent state ────────────────────────────────────────
+Persistent State [color: blue] {
+  MySQL [icon: database, label: "MySQL · tasks · experiments · µs times"]
+  Redis Streams [icon: database, label: "Redis Streams · admission & task events"]
+}
+
+// ── 4. Global time ──────────────────────────────────────────
+Global Time M4 [color: purple] {
+  GPS [icon: radio, label: "GPS Receiver · PPS + ToD"]
+  Host Sync [icon: refresh-cw, label: "PTP / chrony · host under 1 ms"]
+  Frame Clock [icon: clock, label: "Frame Clock · T0 + k × 100 ms"]
+  Watchdog [icon: alert-triangle, label: "Clock Watchdog"]
+}
+
+// ── 5. Real-time core ───────────────────────────────────────
+Real Time Core every 100 ms [color: blue] {
+  Active Queue [label: "Active Task Queue"]
+  Cue Looks [label: "Cue & Fence Look Generator"]
+  Tracker [label: "Tracker & Adaptive Revisit M9 · GNN · EKF · 2-of-3"]
+  Due Looks [label: "Due Look Collection"]
+}
+
+// ── 6. Tier 2 ───────────────────────────────────────────────
+Tier 2 Frame Scheduler M3 [color: blue] {
+  Classes [label: "Priority Classes · Confirm › Track › Cued › Search"]
+  EDF [label: "EDF within class"]
+  Aging [label: "Aging & Minimum Search Share"]
+  Feasibility [label: "Feasibility · dwell · switch guard · ≤ 140 RX beams"]
+  Packing [label: "Frame Packing"]
+  Compiler [label: "Look Compiler · tx az/el · rx[n] · gate"]
+  Frame Plan [icon: send, label: "FRAME_PLAN for frame k+2"]
+}
+
+// ── 7. Hardware gateway ─────────────────────────────────────
+Hardware Gateway M5 [color: orange] {
+  Gateway [icon: server, label: "Native UDP Gateway · ICD v3 · sequence ids"]
+  Ack [label: "FRAME_ACK · resend 30 ms · 3 misses FAULTED"]
+  Cancel [label: "LOOK_CANCEL · REPLACE"]
+}
+
+// ── 8. Board ────────────────────────────────────────────────
+Radar Board VCK190 RFSoC [color: orange] {
+  Look Queue [icon: layers, label: "Timed Look Queue · fires on PPS"]
+  Master Card [icon: zap, label: "Master Card · PA · T/R M6"]
+  Phase Control [icon: cpu, label: "VCK190 Phase Control"]
+  RFSoC [icon: cpu, label: "RFSoC Acquisition"]
+  DBF [icon: cpu, label: "Digital Beamforming · multiple RX beams M7"]
+  CFAR [icon: activity, label: "Pulse Compression · Doppler · CFAR M8"]
+  Reports [label: "LOOK_EXECUTED + DETECTION"]
+}
+
+// ── 9. Closed-loop feedback ─────────────────────────────────
+Closed Loop Feedback [color: purple] {
+  Inbound [label: "Inbound Event Queue"]
+  Correlate [label: "look_id / task_id Correlation"]
+  Associate [label: "Detection Association & Track Update"]
+  Next Looks [label: "Future Look Requests · confirm · revisit"]
+}
+
+// ── Connections ─────────────────────────────────────────────
+// Operator ↔ control plane
+Console > Config, Experiment, Run Control, Timeline, Clock View
+Run Control > Experiment Controller: commands
+Experiment Controller > TLE Ingest > Propagator > Fence FOV > Cue Box > Task Manager
+Task Manager > MySQL: tasks
+
+// Tier 1
+MySQL > Candidates
+Candidates > Eligibility > Scoring > Admission
+Admission > Defer: no capacity
+Admission > MySQL: ADMITTED · conditional update
+Admission > Redis Streams: admission event
+
+// Into the real-time core
+Redis Streams > Active Queue: ADMITTED / ACTIVE tasks
+Active Queue > Cue Looks
+Active Queue > Tracker
+Cue Looks > Due Looks
+Tracker > Due Looks
+Frame Clock > Due Looks: tick k
+
+// Time
+GPS > Frame Clock: PPS
+GPS > Look Queue: PPS
+Host Sync > Frame Clock
+Watchdog > Experiment Controller: FAULTED
+Frame Clock > Clock View: clock_sync every 1 s
+
+// Tier 2 pipeline
+Due Looks > Classes > EDF > Aging > Feasibility > Packing > Compiler > Frame Plan
+Frame Plan > Gateway: ≥ 200 ms ahead
+
+// Gateway ↔ board
+Gateway > Look Queue: FRAME_PLAN
+Gateway > Cancel
+Look Queue > Ack: accepted / rejected looks
+Ack > Gateway
+Look Queue > Master Card > Phase Control > RFSoC > DBF > CFAR > Reports
+Reports > Gateway: reports
+
+// Closed loop
+Gateway > Inbound: execution & detection events
+Inbound > Correlate > Associate > Next Looks
+Next Looks > Active Queue: earliest frame K+3
+Inbound > Redis Streams: execution events
+Redis Streams > Console: snapshot + events · WebSocket
