@@ -1,0 +1,36 @@
+# secrets and local env
+.env
+*.env.local
+infra/secrets/
+*.pem
+*.key
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.import_linter_cache/
+.hypothesis/
+.coverage
+coverage.json
+htmlcov/
+dist/
+build/
+*.egg-info/
+# node / console
+node_modules/
+.next/
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
+# runtime data
+*.log
+/data/
+# agent loop + agent instructions: local only, never in git (user rule)
+loop_dev_plan/
+.claude/
+CLAUDE.md
+AGENTS.md
