@@ -31,13 +31,13 @@ from tests.db_support import (
 @pytest.fixture(scope="session")
 def migrate_env() -> dict[str, str]:
     """The environment of an Alembic run against `db-test`, as the `migrate` job gets it."""
-    secret = Path(os.environ.get("DB_MIGRATE_PASSWORD_FILE", DEFAULT_MIGRATE_SECRET))
+    secret = Path(os.environ.get("DB_MIGRATE_PASSWORD_FILE") or DEFAULT_MIGRATE_SECRET)
     if not secret.is_absolute():
         secret = REPO_ROOT / secret
     env = {k: v for k, v in os.environ.items() if not k.startswith("SRS_")}
     env.update(
         SRS_DB_HOST=DB_TEST_HOST,
-        SRS_DB_PORT=os.environ.get("DB_TEST_HOST_PORT", DEFAULT_DB_TEST_PORT),
+        SRS_DB_PORT=os.environ.get("DB_TEST_HOST_PORT") or DEFAULT_DB_TEST_PORT,
         SRS_DB_USER=MIGRATE_LOGIN,
         SRS_DB_PASSWORD_FILE=str(secret),
         SRS_ENV="test",
