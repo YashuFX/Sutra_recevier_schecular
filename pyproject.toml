@@ -67,7 +67,16 @@ explicit_package_bases = true
 mypy_path = ["contracts/src", "backend/src", "hwsim/src"]
 # Package test dirs (contracts/tests, backend/tests, hwsim/tests) are added when they get files.
 files = ["contracts/src", "backend/src", "hwsim/src", "tests", "scripts"]
-# The pydantic.mypy plugin is added in P00 S2 (T6), when pydantic becomes a dependency.
+plugins = ["pydantic.mypy"]                           # pydantic is a dependency since P00 S2
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[[tool.mypy.overrides]]
+module = ["celery", "celery.*", "kombu", "kombu.*"]   # celery ships no type information
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["skyfield", "skyfield.*", "sgp4", "sgp4.*"]   # no types shipped (Skyfield, sgp4)
@@ -117,4 +126,5 @@ dev = [
   "pre-commit==4.7.0",
   "pytest-timeout==2.4.0",
   "hypothesis==6.170.14",
+  "httpx2==2.16.0",                     # starlette TestClient transport for the API tests
 ]
