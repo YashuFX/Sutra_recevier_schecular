@@ -49,6 +49,27 @@ def planted(
     return run_script("--dir", str(tmp_path))
 
 
+def test_the_static_check_does_not_need_jq(tmp_path: Path) -> None:
+    """A `jq` that always fails sits first on PATH: the check must not call it (P00-R1-F01)."""
+    shim_dir = tmp_path / "bin"
+    shim_dir.mkdir()
+    shim = shim_dir / "jq"
+    shim.write_text("#!/bin/sh\necho 'jq was called' >&2\nexit 127\n", encoding="utf-8")
+    shim.chmod(0o755)
+    env = {"PATH": f"{shim_dir}:/usr/local/bin:/usr/bin:/bin", "HOME": str(Path.home())}
+    result = subprocess.run(  # noqa: S603 -- fixed argv
+        [str(SCRIPT)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=TIMEOUT_S,
+        cwd=REPO_ROOT,
+        env=env,
+    )
+    assert result.returncode == EXIT_OK, result.stderr
+    assert "jq was called" not in result.stderr
+
+
 def listening_socket() -> tuple[socket.socket, int]:
     sock = socket.socket()
     sock.bind((LOCALHOST, 0))

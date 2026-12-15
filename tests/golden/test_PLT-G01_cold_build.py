@@ -4,7 +4,8 @@ Golden source: loop_dev_plan/golden_tests/GT_PLATFORM.md (PLT-G01). The test clo
 HEAD into a temporary directory, builds every service image with `--no-cache` (no layer is
 reused; BuildKit cache mounts and the pulled base images stay on the host, so the pulls are
 not timed) and checks the `org.opencontainers.image.revision` label of every image the compose
-file builds. It prints the measured time. System test: needs Docker and takes minutes.
+file builds (DEC-014: srs-built images only; the pinned mysql / redis images cannot carry it).
+It prints the measured time. System test: needs Docker and takes minutes.
 """
 
 from __future__ import annotations

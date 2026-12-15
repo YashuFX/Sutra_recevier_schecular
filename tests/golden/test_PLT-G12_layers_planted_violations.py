@@ -3,6 +3,8 @@
 Golden source: loop_dev_plan/golden_tests/GT_PLATFORM.md (PLT-G12): "`lint-imports` passes
 A1-A6; the planted violations (domain -> sqlalchemy, tier1 -> icd, api -> socket) fail".
 Ported from DATS_Samay_Scheduler/tests/golden/test_GT-BE2-29_planted_violation.py (RULES R1.6).
+D4 (P01, ADR 0004 / DEC-010) adds "rtcore is never Celery": direct and indirect planted imports of
+celery / kombu / billiard / srs.core.celery_app from rtcore_main and adapters.hw must break it.
 The "planted" modules are written into a throwaway copy of the sources in tmp_path, so the
 repository is untouched.
 """
@@ -28,6 +30,7 @@ ORBIT = "a4-orbit"
 HW_ONLY = "a4-hw-adapter-protected"
 SOCKETS = "a4-sockets"
 ROOT = "a5-composition-root"
+RTCORE = "rtcore-never-celery"
 
 # (module to create, relative to the copied src dir; its source; contract id that must break)
 PLANTS = [
@@ -71,6 +74,16 @@ PLANTS = [
     # A5: nothing imports a composition root.
     ("srs/app/planted.py", "import srs.services\n", ROOT),
     ("srs/api/planted.py", "from srs import services\n", ROOT),
+    # D4 (ADR 0004 / DEC-010): the real-time sources are never Celery, directly.
+    ("srs/services/rtcore_main.py", "import celery\n", RTCORE),
+    ("srs/services/rtcore_main.py", "from celery import Celery\n", RTCORE),
+    ("srs/services/rtcore_main.py", "import kombu\n", RTCORE),
+    ("srs/services/rtcore_main.py", "import billiard\n", RTCORE),
+    ("srs/services/rtcore_main.py", "import srs.core.celery_app\n", RTCORE),
+    ("srs/adapters/hw/planted.py", "import celery\n", RTCORE),
+    ("srs/adapters/hw/planted.py", "import kombu\n", RTCORE),
+    ("srs/adapters/hw/planted.py", "import billiard\n", RTCORE),
+    ("srs/adapters/hw/planted.py", "from srs.core import celery_app\n", RTCORE),
     # The layer order, and the exhaustive layers contract.
     ("srs/core/planted.py", "import srs.app\n", "layers"),
     ("srs/domain/planted.py", "import srs.core\n", "layers"),
@@ -94,7 +107,32 @@ ALLOWED = [
     ("srs/services/planner_main.py", "import srs.app\nimport srs.adapters.db\n"),
     ("srs/api/planted.py", "import srs_contracts\nimport srs.app\n"),
     ("srs/app/planted.py", "import srs.domain\nimport srs.core\n"),
+    # D4: Tier 1 may use Celery; so may any adapter that no real-time source imports.
+    ("srs/services/planner_main.py", "import celery\nimport srs.core.celery_app\n"),
+    ("srs/adapters/bus/planted.py", "import celery\nimport kombu\n"),
 ]
+
+# D4, indirect chains: {module: source}. The real-time source imports a clean-looking module
+# that reaches Celery one or two hops later; the contract must still break.
+INDIRECT_CHAINS = {
+    "rtcore_main -> adapters.bus -> celery": {
+        "srs/adapters/bus/planted.py": "import celery\n",
+        "srs/services/rtcore_main.py": "import srs.adapters.bus.planted\n",
+    },
+    "rtcore_main -> adapters.bus -> core.celery_app": {
+        "srs/adapters/bus/planted.py": "import srs.core.celery_app\n",
+        "srs/services/rtcore_main.py": "import srs.adapters.bus.planted\n",
+    },
+    "adapters.hw -> adapters.bus -> kombu": {
+        "srs/adapters/bus/planted.py": "import kombu\n",
+        "srs/adapters/hw/planted.py": "import srs.adapters.bus.planted\n",
+    },
+    "rtcore_main -> adapters.db -> adapters.bus -> billiard": {
+        "srs/adapters/bus/planted.py": "import billiard\n",
+        "srs/adapters/db/planted.py": "import srs.adapters.bus.planted\n",
+        "srs/services/rtcore_main.py": "import srs.adapters.db.planted\n",
+    },
+}
 
 
 def plant(src_root: Path, relative_module: str, source: str) -> None:
@@ -165,3 +203,15 @@ def test_new_toplevel_module_with_skyfield_and_socket_breaks_three_contracts(
     assert returncode == EXIT_BROKEN, output
     for contract_id in ("layers", ORBIT, SOCKETS):
         assert f"{contracts[contract_id]} BROKEN" in output, (contract_id, output)
+
+
+@pytest.mark.parametrize("chain", INDIRECT_CHAINS, ids=list(INDIRECT_CHAINS))
+def test_an_indirect_celery_import_breaks_rtcore_never_celery(
+    workspace_copy: Path, lint_imports: LintRunner, contracts: dict[str, str], chain: str
+) -> None:
+    plant_domain_tree(workspace_copy)
+    for relative_module, source in INDIRECT_CHAINS[chain].items():
+        plant(workspace_copy, relative_module, source)
+    returncode, output = lint_imports(workspace_copy.parent, workspace_copy)
+    assert returncode == EXIT_BROKEN, output
+    assert f"{contracts[RTCORE]} BROKEN" in output, output
