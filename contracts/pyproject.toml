@@ -1,0 +1,10 @@
+[project]
+name = "srs-contracts"
+version = "0.1.0"
+description = "Sutra receiver scheduler shared contracts: DTOs for REST, WebSocket and gateway messages."
+requires-python = ">=3.12,<3.13"
+dependencies = []                       # pydantic arrives with the first DTO (P00 S2 / P07)
+
+[build-system]
+requires = ["uv_build==0.13.1"]
+build-backend = "uv_build"
