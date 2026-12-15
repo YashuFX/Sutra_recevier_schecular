@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from tests.fixtures.passes import SUTRA_RADAR
 
 from srs.core.settings import DEFAULT_MYSQL_PORT, DEFAULT_REDIS_PORT, Settings
+from srs.domain.errors import InvariantError
 
 REQUIRED = {"SRS_DB_USER": "srs_api"}
 
@@ -106,3 +108,85 @@ def test_settings_are_frozen() -> None:
     settings = Settings.model_validate({"db_user": "u", "db_password": "x"})
     with pytest.raises(ValidationError):
         settings.db_user = "other"  # type: ignore[misc]  # frozen model: the assignment must fail
+
+
+def test_the_default_site_and_fence_are_the_sutra_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DEC-020 / ARCHITECTURE section 8: the configured defaults are the numbers of PHY-13/14."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    radar = Settings().radar_site()
+    assert radar == SUTRA_RADAR
+    assert (radar.site.lat_deg, radar.site.lon_deg, radar.site.height_m) == (
+        26.235936,
+        91.951668,
+        112.59,
+    )
+
+
+def test_site_and_fence_are_overridable_by_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(
+        monkeypatch,
+        {
+            **REQUIRED,
+            "SRS_DB_PASSWORD": "pw",
+            "SRS_SITE_LAT_DEG": "13.0389",
+            "SRS_FENCE_EL_MIN_DEG": "60",
+            "SRS_FENCE_AZ_MIN_DEG": "-180",
+            "SRS_FENCE_AZ_MAX_DEG": "180",
+            "SRS_FENCE_EL_MAX_DEG": "90",
+            "SRS_FENCE_RANGE_MAX_KM": "none",
+            "SRS_T_MIN_S": "30",
+        },
+    )
+    radar = Settings().radar_site()
+    assert radar.site.lat_deg == 13.0389
+    assert (radar.fence.el_min_deg, radar.fence.el_max_deg) == (60.0, 90.0)
+    assert radar.fence.range_max_km is None
+    assert radar.t_min_s == 30
+
+
+def test_an_invalid_fence_is_refused_when_the_domain_value_is_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_FENCE_SCAN_LIMIT_DEG": "0"})
+    with pytest.raises(InvariantError):
+        Settings().radar_site()
+
+
+def test_the_cue_model_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P02 T4 ASSUMPTION: k 3 (the PHY-23 3-sigma box) and kilometre-class error growth."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    model = Settings().cue_model()
+    assert (model.k, model.sigma_epoch_m, model.sigma_growth_m_per_day) == (3.0, 1000.0, 1000.0)
+    _env(
+        monkeypatch,
+        {
+            **REQUIRED,
+            "SRS_DB_PASSWORD": "pw",
+            "SRS_CUE_K": "2",
+            "SRS_CUE_SIGMA_GROWTH_M_PER_DAY": "500",
+        },
+    )
+    assert (Settings().cue_model().k, Settings().cue_model().sigma_growth_m_per_day) == (2.0, 500.0)
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_CUE_K": "0"})
+    with pytest.raises(InvariantError):
+        Settings().cue_model()
+
+
+def test_the_text_none_is_a_valid_value_of_any_other_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P02-R1-F01: only the fence range limit reads `none` as 'no limit'; a password of `none`
+    stays the text `none`."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "none", "SRS_REDIS_PASSWORD": "None"})
+    settings = Settings()
+    assert settings.db_password.get_secret_value() == "none"
+    assert settings.redis_password is not None
+    assert settings.redis_password.get_secret_value() == "None"
+
+
+@pytest.mark.parametrize("text", ["none", "None", "NONE"])
+def test_the_fence_range_limit_reads_none_as_no_limit(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_FENCE_RANGE_MAX_KM": text})
+    assert Settings().fence_range_max_km is None

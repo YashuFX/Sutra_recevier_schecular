@@ -45,6 +45,11 @@ PLANTS = [
     ("srs/domain/planted.py", "from scipy import signal\n", ALLOW),
     ("srs/domain/planted.py", "import numpy\nimport pytz\n", ALLOW),
     ("srs/domain/planted.py", "import skyfield\n", ALLOW),
+    # P02 T0: the new srs.domain.orbit package is held to the same allow-list (A1) and to A4.
+    ("srs/domain/orbit/planted.py", "import skyfield\n", ALLOW),
+    ("srs/domain/orbit/planted.py", "import sgp4\n", ALLOW),
+    ("srs/domain/orbit/planted.py", "import skyfield\n", ORBIT),
+    ("srs/domain/orbit/planted.py", "import sgp4\n", ORBIT),
     ("srs/domain/planted.py", "import srs_contracts\n", PURE),
     ("srs/domain/planted.py", "import srs.core\n", PURE),
     ("srs/domain/planted.py", "from srs import adapters\n", PURE),
@@ -101,7 +106,9 @@ ALLOWED = [
     ("srs/domain/planted.py", "from srs.domain import planted_peer\n"),
     ("srs/domain/planted.py", "from . import planted_peer\n"),
     ("srs/domain/tier2/planted.py", "import srs.domain.tier1\n"),
-    ("srs/adapters/orbit/planted.py", "import skyfield\nimport sgp4\n"),
+    ("srs/adapters/orbit/planted.py", "import sgp4\n"),
+    ("srs/adapters/orbit/planted.py", "import skyfield\n"),
+    ("srs/domain/orbit/planted.py", "import numpy as np\nimport math\n"),
     ("srs/adapters/hw/planted.py", "import socket\nimport socketserver\nimport srs_hwsim\n"),
     ("srs/services/rtcore_main.py", "import srs.adapters.hw\nimport srs.api\n"),
     ("srs/services/planner_main.py", "import srs.app\nimport srs.adapters.db\n"),
@@ -215,3 +222,19 @@ def test_an_indirect_celery_import_breaks_rtcore_never_celery(
     returncode, output = lint_imports(workspace_copy.parent, workspace_copy)
     assert returncode == EXIT_BROKEN, output
     assert f"{contracts[RTCORE]} BROKEN" in output, output
+
+
+@pytest.mark.parametrize(
+    ("library", "importers"),
+    [("sgp4", ("sgp4_teme.py",)), ("skyfield", ("timescale.py", "skyfield_propagator.py"))],
+)
+def test_an_unused_orbit_ignore_line_is_an_error(
+    workspace_copy: Path, lint_imports: LintRunner, library: str, importers: tuple[str, ...]
+) -> None:
+    """P02 T0/T2: alerting is on, so an allowance cannot outlive the imports it excuses."""
+    plant_domain_tree(workspace_copy)
+    for name in importers:
+        (workspace_copy / "srs" / "adapters" / "orbit" / name).unlink()
+    returncode, output = lint_imports(workspace_copy.parent, workspace_copy)
+    assert returncode == EXIT_BROKEN, output
+    assert f"No matches for ignored import srs.adapters.orbit.** -> {library}" in output

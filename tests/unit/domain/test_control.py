@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -15,6 +17,7 @@ from srs.domain.time.grid import FrameGrid
 GRID = FrameGrid(t0_us=T0_US, frame_us=FRAME_US)
 SPAN_US = 10**9
 NOW_STRATEGY = st.integers(min_value=T0_US - SPAN_US, max_value=T0_US + SPAN_US)
+SAMPLE_FRAMES = (-10, -1, 0, 1, 2, 599, 10_000)  # before T0, at T0 and far after it
 
 
 def test_a_stop_far_ahead_cancels_nothing() -> None:
@@ -99,6 +102,16 @@ def test_t0_never_changes_across_any_command_sequence(steps: list[tuple[Command,
         assert all(result == T0_US for result in results)
         assert GRID.t0_us == T0_US
         assert GRID.start_of(0) == T0_US
+        assert all(GRID.start_of(k) == T0_US + k * FRAME_US for k in SAMPLE_FRAMES)
+
+
+def test_the_grid_cannot_be_reassigned() -> None:
+    """T0 is fixed at Start (RULES A9): the frozen grid refuses both of its fields."""
+    with pytest.raises(FrozenInstanceError):
+        GRID.t0_us = T0_US + FRAME_US  # type: ignore[misc]  # the assignment is the thing tested
+    with pytest.raises(FrozenInstanceError):
+        GRID.frame_us = FRAME_US * 2  # type: ignore[misc]  # same
+    assert GRID.t0_us == T0_US
 
 
 def _run_control(command: Command, now_us: int) -> list[int]:
