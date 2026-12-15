@@ -5,14 +5,20 @@ Ported in shape from DATS_Samay_Scheduler/backend/tests/unit/test_settings.py (R
 
 from __future__ import annotations
 
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 from tests.fixtures.passes import SUTRA_RADAR
+from tests.golden.tier1_fixture import GT_CONFIG, task_of
 
 from srs.core.settings import DEFAULT_MYSQL_PORT, DEFAULT_REDIS_PORT, Settings
 from srs.domain.errors import InvariantError
+from srs.domain.tier1.capacity import admit_in_order
+from srs.domain.tier1.config import Priority, Weights
+from srs.domain.tier1.errors import ConfigInvalid
+from srs.domain.tier1.task import WaitReason
 
 REQUIRED = {"SRS_DB_USER": "srs_api"}
 
@@ -190,3 +196,68 @@ def test_the_fence_range_limit_reads_none_as_no_limit(
 ) -> None:
     _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_FENCE_RANGE_MAX_KM": text})
     assert Settings().fence_range_max_km is None
+
+
+def test_tier1_defaults_are_the_gt_core_header_and_the_sutra_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GT_CORE Tier 1 header (weights, 140 / 7 / 0.70, 60 / 600) and Sutra priority values."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    config = Settings().tier1_config()
+    assert config == GT_CONFIG
+    assert config.budget.tx_occupancy_cap == Fraction(7, 10)  # exact, not 0.6999999999999999556
+
+
+def test_the_cap_is_read_as_decimal_text_so_seven_tenths_fit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N1: through Settings, 7 tasks of occupancy 0.1 fit a cap of 0.70 and the 8th is TX_BUDGET."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_TIER1_TX_OCCUPANCY_CAP": "0.70"})
+    budget = Settings().tier1_config().budget
+    tasks = [task_of(n, 100_000, 1_000_000) for n in range(1, 9)]
+    result = admit_in_order(budget, tasks)
+    assert [t.task_id for t in result.admitted] == [1, 2, 3, 4, 5, 6, 7]
+    assert [(r.task.task_id, r.reason) for r in result.refused] == [(8, WaitReason.TX_BUDGET)]
+
+
+def test_tier1_values_are_overridable_by_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(
+        monkeypatch,
+        {
+            **REQUIRED,
+            "SRS_DB_PASSWORD": "pw",
+            "SRS_TIER1_W_P": "0.25",
+            "SRS_TIER1_W_T": "0.25",
+            "SRS_TIER1_W_M": "0.25",
+            "SRS_TIER1_W_R": "0.25",
+            "SRS_TIER1_RX_BEAMS_TOTAL": "70",
+            "SRS_TIER1_ADMIT_LEAD_S": "30",
+        },
+    )
+    config = Settings().tier1_config()
+    assert config.weights == Weights(0.25, 0.25, 0.25, 0.25)
+    assert (config.budget.rx_beams_total, config.admit_lead_s) == (70, 30)
+
+
+def test_weights_that_do_not_sum_to_one_are_refused_when_the_config_is_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_TIER1_W_R": "0.09"})
+    with pytest.raises(ConfigInvalid):
+        Settings().tier1_config()
+
+
+def test_the_candidate_policy_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    policy = Settings().candidate_policy()
+    assert (policy.priority, policy.revisit_us, policy.n_pulses, policy.dwell_us) == (
+        Priority.NORMAL,
+        1_000_000,
+        10,
+        None,
+    )
+    _env(
+        monkeypatch,
+        {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_TIER1_CANDIDATE_PRIORITY": "HIGH"},
+    )
+    assert Settings().candidate_policy().priority is Priority.HIGH

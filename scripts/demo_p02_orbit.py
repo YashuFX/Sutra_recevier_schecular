@@ -11,9 +11,12 @@ text is read from tests/fixtures/tle (byte for byte the GT_PHYSICS T4 / T5) next
 
 from __future__ import annotations
 
+import math
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import numpy as np
 
 from srs.adapters.orbit.skyfield_propagator import SkyfieldPropagator
 from srs.domain.orbit import radar
@@ -59,6 +62,18 @@ def clock(t_us: int) -> str:
 def orbit(name: str) -> OrbitElementSet:
     line1, line2 = (TLE_DIR / f"{name}.tle").read_text("ascii").splitlines()
     return OrbitElementSet.from_lines(line1, line2, "golden", 0)
+
+
+def _direction(azimuth_deg: float, elevation_deg: float) -> np.ndarray:
+    az, el = math.radians(azimuth_deg), math.radians(elevation_deg)
+    return np.array([math.cos(el) * math.sin(az), math.cos(el) * math.cos(az), math.sin(el)])
+
+
+def angle_deg(point: radar.Pointing, expected_az_el: tuple[float, float]) -> float:
+    """Great-circle angle between a pointing and an (azimuth, elevation) pair (atan2 form)."""
+    one = _direction(point.azimuth_deg, point.elevation_deg)
+    two = _direction(*expected_az_el)
+    return math.degrees(math.atan2(float(np.linalg.norm(np.cross(one, two))), float(one @ two)))
 
 
 def check(label: str, got: float, want: float, tol: float, unit: str) -> None:
@@ -123,14 +138,16 @@ def demo_pass_doppler_and_pointing() -> None:
         SKYFIELD, orbit("T5"), ZENITH_RADAR.site, us_of("2026-11-03T07:33:05.996+00:00")
     )
     doppler = radar.doppler_two_way_hz(CARRIER_HZ, state.range_rate_mps)
-    check("range rate", state.range_rate_mps, -3529.44, 0.01, "m/s")
+    print(f"  info range rate: {state.range_rate_mps:.2f} m/s (no GT tolerance, DEC-022)")
     check("two-way Doppler", doppler, 23545.9, DOPPLER_TOL_HZ, "Hz")
     check("range", state.range_m / 1e3, 628.217, RANGE_TOL_KM, "km")
     print("PHY-25 mid-dwell pointing (look 66650 us before the TCA, dwell 133300 us)")
     tca_us = us_of("2026-11-03T07:33:46.967+00:00")
     point = radar.pointing_at(SKYFIELD, orbit("T5"), ZENITH_RADAR.site, tca_us - 66_650, 133_300)
     check("elevation", point.elevation_deg, 89.9622, ANGLE_TOL_DEG, "deg")
-    check("azimuth", point.azimuth_deg, 257.39, ANGLE_TOL_DEG, "deg")
+    # Not the raw azimuth: at el 89.96 deg it is ill-conditioned (Physics F-01); the GT criterion
+    # is the angle between the two directions.
+    check("angle to GT az/el", angle_deg(point, (257.39, 89.9622)), 0.0, ANGLE_TOL_DEG, "deg")
 
 
 def main() -> int:

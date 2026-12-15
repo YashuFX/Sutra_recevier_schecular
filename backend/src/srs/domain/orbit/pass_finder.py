@@ -14,8 +14,12 @@ interval halving is the same answer for a single crossing and is what GT PHY-13 
 
 A pass shorter than the coarse step can slip between two samples; the step is therefore capped at
 T_min, and anything shorter than T_min is dropped anyway. A pass that is already in view at the
-start of the window, or still in view at its end, is clipped to the window. The window end is
+start of the window, or still in view at its end, is clipped to the window and flagged
+(`starts_in_view` / `ends_in_view`, P03 T0): its AOS / LOS is the window edge, not a fence crossing,
+so its real length is unknown and it is never rejected as `SHORT_PASS`. The window end is
 sampled too, so a pass whose AOS lies in the last coarse step is not missed (Samay R1-F04).
+`aos_range_m` / `los_range_m` carry the range at the two edges (P03 N5): range is convex over one
+pass, so the larger of the two is the pass's R_max, the input a dwell needs (DEC-023).
 """
 
 from __future__ import annotations
@@ -49,16 +53,29 @@ class RejectionReason(Enum):
 
 @dataclass(frozen=True, slots=True)
 class PassWindow:
-    """One pass through the fence: AOS / TCA / LOS in int64 us on a whole millisecond."""
+    """One pass through the fence: AOS / TCA / LOS in int64 us on a whole millisecond.
+
+    `starts_in_view` / `ends_in_view`: the run touches the first / last scan sample, so AOS / LOS
+    is the search-window edge and not a real fence crossing (P02-R1-F04).
+    """
 
     aos_us: int
     tca_us: int
     los_us: int
     min_off_boresight_deg: float
+    aos_range_m: float
+    los_range_m: float
+    starts_in_view: bool
+    ends_in_view: bool
 
     @property
     def duration_us(self) -> int:
         return self.los_us - self.aos_us
+
+    @property
+    def max_range_m(self) -> float:
+        """R_max of the window: range is convex over one pass, so an edge holds the maximum."""
+        return max(self.aos_range_m, self.los_range_m)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +181,17 @@ def _refine(sample: SampleFn, radar: RadarSite, scan: _Scan, run: tuple[int, int
     tca = minimum_in_bracket(offset, bracket_low, bracket_high)
     tca = min(max(tca, aos + US_PER_MS), los - US_PER_MS)
     min_off = float(offset(np.array([tca], dtype=np.int64))[0])
-    return PassWindow(aos, tca, los, min_off)
+    edge_range_m = sample(np.array([aos, los], dtype=np.int64)).range_m
+    return PassWindow(
+        aos,
+        tca,
+        los,
+        min_off,
+        float(edge_range_m[0]),
+        float(edge_range_m[1]),
+        starts_in_view=first == 0,
+        ends_in_view=last == grid.size - 1,
+    )
 
 
 def find_passes(sample: SampleFn, radar: RadarSite, start_us: int, end_us: int) -> PassSearch:
@@ -178,7 +205,8 @@ def find_passes(sample: SampleFn, radar: RadarSite, start_us: int, end_us: int) 
         window = _refine(sample, radar, scan, run)
         if window.aos_us >= end_us - end_us % US_PER_MS:
             continue  # visible only at the closing sample: AOS is not inside [start, end)
-        if meets_t_min(window.duration_us, radar.t_min_s):
+        clipped = window.starts_in_view or window.ends_in_view  # real length unknown: keep it
+        if clipped or meets_t_min(window.duration_us, radar.t_min_s):
             accepted.append(window)
         else:
             rejected.append(RejectedPass(window, RejectionReason.SHORT_PASS))
