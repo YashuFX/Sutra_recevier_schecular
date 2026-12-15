@@ -1,0 +1,165 @@
+# import-linter: the machine-checked form of the layer rules A1-A6 (loop_dev_plan RULES R2).
+# Ported from DATS_Samay_Scheduler/.importlinter (RULES R1.6), renamed for srs, with the
+# Samay-only contracts (executor, PyQt console, hwsim shared rule) dropped.
+# Run: uv run --frozen lint-imports      Gate IDs: PLT-G12 (all kept, planted violations fail).
+# A6-A9 (transaction, DB grants, triggers, T0) are not import rules; they are tested elsewhere.
+# Rules are allow-lists wherever the rule says "only": A1 lists what the domain may import,
+# A4 checks every module of every package except the allowed place, and the layers contract
+# is exhaustive, so a new module cannot slip past a rule by omission.
+# Third-party names in the deny-lists are banned before they are dependencies.
+
+[importlinter]
+root_packages =
+    srs_contracts
+    srs
+    srs_hwsim
+include_external_packages = True
+contract_types =
+    allowed_external_imports: scripts.importlinter_contracts.AllowedExternalImportsContract
+
+[importlinter:contract:layers]
+name = Backend layer order: services > api | adapters > app > core > domain
+type = layers
+containers = srs
+exhaustive = true
+layers =
+    (main) | (services)
+    api | adapters
+    app
+    core
+    domain
+
+[importlinter:contract:a1-domain-allow-list]
+name = A1 domain imports only the stdlib and numpy
+type = allowed_external_imports
+source_modules =
+    srs.domain
+allowed_external =
+    numpy
+
+[importlinter:contract:a1-domain-pure]
+name = A1 domain never imports another layer, contracts or the simulator
+type = forbidden
+# Internal rules only; the allow-list above already refuses every external package.
+source_modules =
+    srs.domain
+forbidden_modules =
+    srs.app
+    srs.api
+    srs.adapters
+    srs.core
+    srs.services
+    srs_contracts
+    srs_hwsim
+
+[importlinter:contract:a1-tier1-isolated]
+name = A1 domain.tier1 never imports domain.tier2, domain.compiler or domain.icd
+type = forbidden
+source_modules =
+    srs.domain.tier1
+forbidden_modules =
+    srs.domain.tier2
+    srs.domain.compiler
+    srs.domain.icd
+
+[importlinter:contract:a2-app]
+name = A2 app never imports api, adapters, SQLAlchemy, Redis, Celery or FastAPI
+type = forbidden
+source_modules =
+    srs.app
+forbidden_modules =
+    srs.api
+    srs.adapters
+    sqlalchemy
+    alembic
+    pymysql
+    asyncmy
+    redis
+    celery
+    fastapi
+    starlette
+
+[importlinter:contract:a3-api]
+name = A3 api never imports adapters, SQLAlchemy models or the database drivers
+type = forbidden
+source_modules =
+    srs.api
+forbidden_modules =
+    srs.adapters
+    sqlalchemy
+    alembic
+    pymysql
+    asyncmy
+
+[importlinter:contract:a4-orbit]
+name = A4 only adapters.orbit imports Skyfield or sgp4
+type = forbidden
+# Inverted: every module of every package is checked, and only adapters.orbit is let off, so
+# a new adapters subpackage or top-level module cannot import Skyfield by omission.
+# Alerting is off until P02 adds the first real import in adapters.orbit.
+source_modules =
+    srs
+    srs_contracts
+    srs_hwsim
+forbidden_modules =
+    skyfield
+    sgp4
+ignore_imports =
+    srs.adapters.orbit.** -> skyfield
+    srs.adapters.orbit.** -> sgp4
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:a4-hw-adapter-protected]
+name = A4 only the rtcore composition root imports adapters.hw (Tier 1 never talks to hardware)
+type = protected
+# A forbidden contract ignores imports between two modules of the same source package, so
+# "nobody but rtcore imports adapters.hw" is a protected contract. It covers every module,
+# including a new adapters subpackage.
+# ASSUMPTION: the rtcore composition root is srs.services.rtcore_main (ARCHITECTURE section 1).
+protected_modules =
+    srs.adapters.hw
+allowed_importers =
+    srs.services.rtcore_main
+
+[importlinter:contract:a4-sockets]
+name = A4 only adapters.hw and srs_hwsim open sockets (no hwsim or socket elsewhere)
+type = forbidden
+# Inverted: every module of every package is checked, and only adapters.hw is let off.
+# srs_hwsim is a separate package and is not checked here. Alerting is off while adapters.hw is empty.
+source_modules =
+    srs
+    srs_contracts
+forbidden_modules =
+    srs_hwsim
+    socket
+    socketserver
+ignore_imports =
+    srs.adapters.hw -> srs_hwsim
+    srs.adapters.hw.** -> srs_hwsim
+    srs.adapters.hw -> socket
+    srs.adapters.hw.** -> socket
+    srs.adapters.hw -> socketserver
+    srs.adapters.hw.** -> socketserver
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:contracts-independent]
+name = Contracts: srs_contracts never imports srs or srs_hwsim
+type = forbidden
+source_modules =
+    srs_contracts
+forbidden_modules =
+    srs
+    srs_hwsim
+
+[importlinter:contract:a5-composition-root]
+name = A5 nothing imports a composition root (wiring happens only in main / services)
+type = forbidden
+source_modules =
+    srs.domain
+    srs.app
+    srs.api
+    srs.adapters
+    srs.core
+forbidden_modules =
+    srs.main
+    srs.services
