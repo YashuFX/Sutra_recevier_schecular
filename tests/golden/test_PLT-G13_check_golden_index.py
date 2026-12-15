@@ -7,6 +7,8 @@ there, never pass with zero IDs.
 
 from __future__ import annotations
 
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -155,3 +157,27 @@ def test_plan_argument_without_value_fails() -> None:
     result = run_script("--plan")
     assert result.returncode == 1
     assert "--plan needs a directory" in result.stdout
+
+
+REAL_PLAN = Path(__file__).resolve().parents[2] / "loop_dev_plan"
+
+
+def test_the_real_plan_maps_every_golden_id_to_a_phase() -> None:
+    result = run_script("--plan", str(REAL_PLAN))
+    assert result.returncode == 0, result.stdout
+
+
+def test_p00_would_pass_once_it_is_gated(tmp_path: Path) -> None:
+    """Every P00 gate ID has a marked test in tests/golden (P00 S4), so GATED does not fail."""
+    plan = tmp_path / "plan"
+    shutil.copytree(REAL_PLAN / "golden_tests", plan / "golden_tests")
+    shutil.copytree(REAL_PLAN / "phases", plan / "phases")
+    phase_file = plan / "phases" / "P00_foundation.md"
+    text = phase_file.read_text("utf-8")
+    gated = re.sub(
+        r"^\| Status \| .*? \|$", "| Status | GATED |", text, count=1, flags=re.MULTILINE
+    )
+    assert gated != text
+    phase_file.write_text(gated, "utf-8")
+    result = run_script("--plan", str(plan))
+    assert result.returncode == 0, result.stdout
