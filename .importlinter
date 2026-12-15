@@ -142,6 +142,22 @@ ignore_imports =
     srs.adapters.hw.** -> socketserver
 unmatched_ignore_imports_alerting = none
 
+[importlinter:contract:rtcore-never-celery]
+name = rtcore is never Celery: rtcore_main and adapters.hw never import celery, kombu or billiard
+type = forbidden
+# ADR 0004 / DEC-010: the real-time path is a plain asyncio process, never a Celery task. The
+# default also refuses indirect chains (rtcore_main -> adapters.bus -> celery). planner_main may
+# import srs.core.celery_app; only the two real-time sources are checked here.
+# ASSUMPTION: the rtcore composition root is srs.services.rtcore_main (ARCHITECTURE section 1).
+source_modules =
+    srs.services.rtcore_main
+    srs.adapters.hw
+forbidden_modules =
+    celery
+    kombu
+    billiard
+    srs.core.celery_app
+
 [importlinter:contract:contracts-independent]
 name = Contracts: srs_contracts never imports srs or srs_hwsim
 type = forbidden
