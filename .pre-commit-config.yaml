@@ -1,0 +1,62 @@
+# pre-commit: the floor, not the gate (`make gate-quick` / `make gate` are the gate).
+# Ported from DATS_Samay_Scheduler/.pre-commit-config.yaml (RULES R1.6), renamed for srs.
+# Install: uv run --frozen pre-commit install --hook-type pre-commit --hook-type commit-msg
+# Only the pre-commit and commit-msg hook types are installed. `pre-merge-commit` is NOT,
+# so `no-commit-to-branch` never blocks the Architect's `git merge --no-ff` into main
+# (PROTOCOL §6). A merge commit still needs a `Phase: Pnn` footer (commit-msg runs on merges).
+# ruff and mypy run through `uv run --frozen`, so the versions are the ones pinned in uv.lock.
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+minimum_pre_commit_version: "4.7.0"
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: uv run --frozen ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run --frozen ruff format --check --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: mypy
+        name: mypy (strict, files from pyproject.toml)
+        entry: uv run --frozen mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+        require_serial: true
+      - id: uv-lock-check
+        name: uv lock --check
+        entry: uv lock --check
+        language: system
+        files: ^(uv\.lock|(contracts/|backend/|hwsim/)?pyproject\.toml)$
+        pass_filenames: false
+      - id: phase-footer
+        name: "commit message: Conventional subject, `Phase: Pnn` footer, no AI attribution (R7.3)"
+        entry: python3 -I scripts/check_commit_msg.py
+        language: system
+        stages: [commit-msg]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: [--maxkb=500]               # RULES R7.6
+        exclude: ^docs/reference/
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: ^docs/reference/         # read-only inputs (RULES R8.3)
+      - id: no-commit-to-branch
+        args: [--branch, main]
+        stages: [pre-commit]
