@@ -14,11 +14,11 @@ from tests.fixtures.orbits import orbit_of
 from tests.fixtures.timetext import iso_to_us, us_to_iso
 
 from srs.adapters.orbit.skyfield_propagator import SkyfieldPropagator
+from srs.domain.orbit import visibility
 from srs.domain.orbit.elements import OrbitElementSet
 from srs.domain.orbit.pass_finder import PassSearch, PassWindow, find_passes
 from srs.domain.orbit.ports import FloatArray, SampleFn, propagator_sampler
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
-from srs.domain.orbit.visibility import azimuth_elevation_deg
 
 SITE = Site(13.0389, 77.5124, 920.0)  # ASSUMPTION: ISTRAC Bengaluru-like (GT_PHYSICS.md)
 US_PER_DAY = 86_400_000_000
@@ -107,5 +107,5 @@ def geometry_at(
     """Azimuth deg, elevation deg and range km of fixture `name` at the instants."""
     times = np.array(instants_us, dtype=np.int64)
     samples = SkyfieldPropagator().sample(orbit_of(name), site, times)
-    azimuth, elevation = azimuth_elevation_deg(samples.enu)
+    azimuth, elevation = visibility.azimuth_elevation_deg(samples.enu)  # via the module: T5 mutants
     return azimuth, elevation, samples.range_m / 1e3

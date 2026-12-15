@@ -12,7 +12,19 @@ from __future__ import annotations
 import pytest
 from tests.fixtures.passes import assert_times, geometry_at, only_pass
 
+from srs.domain.orbit import visibility
+from srs.domain.orbit.pass_finder import PassWindow
+from srs.domain.orbit.ports import FloatArray
+
 pytestmark = pytest.mark.gate("PHY-10")
+
+
+def check_aos_and_tca_geometry(window: PassWindow) -> None:
+    """The elevation, azimuth and range assertions; AssertionError on a mismatch."""
+    azimuth, elevation, range_km = geometry_at("T5", (window.aos_us, window.tca_us))
+    assert elevation[1] == pytest.approx(89.9622, abs=0.01)  # GT tolerance: el +-0.01 deg
+    assert azimuth[0] == pytest.approx(168.60, abs=0.01)  # N3: Samay extra assert
+    assert range_km[0] == pytest.approx(628.214, abs=0.01)  # N3: Samay extra assert
 
 
 def test_phy_10_overhead_550_km() -> None:
@@ -24,7 +36,20 @@ def test_phy_10_overhead_550_km() -> None:
         "2026-11-03T07:34:27.939",
         81.943,
     )
-    azimuth, elevation, range_km = geometry_at("T5", (window.aos_us, window.tca_us))
-    assert elevation[1] == pytest.approx(89.9622, abs=0.01)  # GT tolerance: el +-0.01 deg
-    assert azimuth[0] == pytest.approx(168.60, abs=0.01)  # N3: Samay extra assert
-    assert range_km[0] == pytest.approx(628.214, abs=0.01)  # N3: Samay extra assert
+    check_aos_and_tca_geometry(window)
+
+
+def test_phy_10_mutation_swapped_azimuth_and_elevation_must_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P02 T5: the product az/el function with its outputs swapped fails the same assertions."""
+    window = only_pass("T5", "2026-11-03T07:20:00Z", "2026-11-03T07:50:00Z")
+    original = visibility.azimuth_elevation_deg
+
+    def swapped(enu: FloatArray) -> tuple[FloatArray, FloatArray]:
+        azimuth, elevation = original(enu)
+        return elevation, azimuth
+
+    monkeypatch.setattr(visibility, "azimuth_elevation_deg", swapped)
+    with pytest.raises(AssertionError):
+        check_aos_and_tca_geometry(window)
