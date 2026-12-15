@@ -10,9 +10,12 @@ negative and `doppler_two_way_hz` is then **positive**.
 
 Float against integer time (RULES R4.4). Echo delay is a float duration in microseconds, kept
 exact for geometry (PHY-20 tolerance 1e-6 us). A frame, look or ICD field takes whole
-microseconds, so the boundary calls `echo_delay_whole_us`, which **rounds up** (ceiling): a
-receive gate that opens at the whole microsecond can never open before the echo is back, and the
-rounding error is below 1 us (one 1 MHz sample). The ICD (P05) takes that integer, not the float.
+microseconds, so the boundary calls `echo_delay_whole_us`, which **rounds up** (ceiling). That is
+a single-delay convention with a rounding error below 1 us (one 1 MHz sample, under 150 m), not a
+gate rule: an early-opening receive gate only costs noise samples, a late one clips the echo's
+leading edge. For P04 / P05 the gate is `floor(2 * R_min / c)` .. `ceil(2 * R_max / c)` over the
+range extent of the cue box (the conservative rounding on each side), not one rounded delay. The
+ICD (P05) takes whole microseconds, not the float.
 """
 
 from __future__ import annotations
@@ -57,7 +60,10 @@ def echo_delay_us(range_m: float) -> float:
 
 
 def echo_delay_whole_us(range_m: float) -> int:
-    """`echo_delay_us` rounded up to whole microseconds: the value the look / ICD boundary takes."""
+    """`echo_delay_us` rounded up to whole microseconds (one predicted delay, error < 1 us).
+
+    Not a gate bound: a gate opens at floor(2 R_min / c) and closes at ceil(2 R_max / c).
+    """
     return math.ceil(echo_delay_us(range_m))
 
 
