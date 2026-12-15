@@ -97,8 +97,8 @@ type = forbidden
 # Inverted: every module of every package is checked, and only adapters.orbit is let off, so
 # a new adapters subpackage or top-level module cannot import Skyfield by omission.
 # Alerting is on since P02 S1 (adapters.orbit.sgp4_teme imports sgp4): an ignore line that no
-# import uses any more fails the contract. The `-> skyfield` line is added together with the first
-# Skyfield import (P02 S2, the Skyfield propagator); until then Skyfield is refused everywhere.
+# import uses any more fails the contract. The `-> skyfield` line arrived with the first Skyfield
+# import (P02 S2: adapters.orbit.timescale and skyfield_propagator).
 source_modules =
     srs
     srs_contracts
@@ -108,6 +108,7 @@ forbidden_modules =
     sgp4
 ignore_imports =
     srs.adapters.orbit.** -> sgp4
+    srs.adapters.orbit.** -> skyfield
 unmatched_ignore_imports_alerting = error
 
 [importlinter:contract:a4-hw-adapter-protected]

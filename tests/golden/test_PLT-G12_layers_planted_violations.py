@@ -107,6 +107,7 @@ ALLOWED = [
     ("srs/domain/planted.py", "from . import planted_peer\n"),
     ("srs/domain/tier2/planted.py", "import srs.domain.tier1\n"),
     ("srs/adapters/orbit/planted.py", "import sgp4\n"),
+    ("srs/adapters/orbit/planted.py", "import skyfield\n"),
     ("srs/domain/orbit/planted.py", "import numpy as np\nimport math\n"),
     ("srs/adapters/hw/planted.py", "import socket\nimport socketserver\nimport srs_hwsim\n"),
     ("srs/services/rtcore_main.py", "import srs.adapters.hw\nimport srs.api\n"),
@@ -223,12 +224,17 @@ def test_an_indirect_celery_import_breaks_rtcore_never_celery(
     assert f"{contracts[RTCORE]} BROKEN" in output, output
 
 
+@pytest.mark.parametrize(
+    ("library", "importers"),
+    [("sgp4", ("sgp4_teme.py",)), ("skyfield", ("timescale.py", "skyfield_propagator.py"))],
+)
 def test_an_unused_orbit_ignore_line_is_an_error(
-    workspace_copy: Path, lint_imports: LintRunner
+    workspace_copy: Path, lint_imports: LintRunner, library: str, importers: tuple[str, ...]
 ) -> None:
-    """P02 T0: alerting is on, so the sgp4 allowance cannot outlive the import it excuses."""
+    """P02 T0/T2: alerting is on, so an allowance cannot outlive the imports it excuses."""
     plant_domain_tree(workspace_copy)
-    (workspace_copy / "srs" / "adapters" / "orbit" / "sgp4_teme.py").unlink()
+    for name in importers:
+        (workspace_copy / "srs" / "adapters" / "orbit" / name).unlink()
     returncode, output = lint_imports(workspace_copy.parent, workspace_copy)
     assert returncode == EXIT_BROKEN, output
-    assert "No matches for ignored import srs.adapters.orbit.** -> sgp4" in output
+    assert f"No matches for ignored import srs.adapters.orbit.** -> {library}" in output
