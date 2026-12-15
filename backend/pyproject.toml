@@ -9,11 +9,14 @@ dependencies = [
     "celery[redis]==5.6.2",             # Tier 1 beat/worker app on the Redis transport (DEC-010)
     "cryptography==46.0.3",             # MySQL 8.4 caching_sha2_password for PyMySQL / asyncmy
     "fastapi==0.162.0",                 # REST API
+    "numpy==2.5.4",                     # domain vector math (A1 allows it); the version the PHY goldens used
     "opentelemetry-api==1.45.2",        # fastapi 0.162 imports it; 1.46+ warns on import (-W error)
     "prometheus-client==0.26.0",        # /metrics
     "pydantic-settings==2.16.2",        # SRS_* settings with *_FILE secrets
     "pymysql==1.1.2",                   # sync MySQL driver for alembic and Celery workers
     "redis==7.1.0",                     # readiness PING and Celery transport
+    "sgp4==2.27",                       # SGP4 TEME states (adapters.orbit only, A4); PHY-01..04 version
+    "skyfield==1.55",                   # TEME to ENU frames + builtin timescale (adapters.orbit, PHY-10..12)
     "sqlalchemy[asyncio]==2.1.8",       # engine for readiness / later repositories
     "srs-contracts",
     "structlog==26.1.0",                # JSON logs
