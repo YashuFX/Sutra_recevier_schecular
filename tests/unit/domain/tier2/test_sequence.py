@@ -97,3 +97,28 @@ def test_a_deferral_for_a_look_that_was_never_offered_is_a_caller_defect() -> No
     pack = FramePack(0, 0, (), (Deferral(7, DeferReason.NO_ROOM),), 0)
     with pytest.raises(PackInputInvalid):
         next_ages(pack, [demand(1, LookClass.TRACK, 10_000, 5)])
+
+
+def test_t4_the_dec_026_worked_case_over_three_frames_through_the_queue() -> None:
+    """Frame k: search 0, long look 20 100, spill 53 530. k+1: carry 53 530, first look 53 630, the
+    second long look `SEARCH_SHARE`. k+2: carry 0, the second long look launches at 20 100 again."""
+    from tests.golden.tier2_sim import run_frames
+
+    def search(look_id: int) -> LookDemand:
+        return demand(look_id, LookClass.SEARCH, 20_000, None)
+
+    arrivals = [
+        [demand(1, LookClass.TRACK, LONG_US, 5), search(91)],
+        [demand(2, LookClass.TRACK, LONG_US, 6), search(92)],
+        [search(93)],
+    ]
+    result = run_frames(arrivals, 3, CFG)
+    k, k1, k2 = result.packs
+    assert [(p.look_id, p.offset_us) for p in k.placed] == [(91, 0), (1, 20_100)]
+    assert (k.carry_in_us, k.spill_out_us) == (0, 53_530)
+    assert (k1.carry_in_us, k1.spill_out_us) == (53_530, 0)
+    assert [(p.look_id, p.offset_us) for p in k1.placed] == [(92, 53_630)]
+    assert [(d.look_id, d.reason) for d in k1.deferred] == [(2, DeferReason.SEARCH_SHARE)]
+    assert (k2.carry_in_us, k2.spill_out_us) == (0, 53_530)
+    assert [(p.look_id, p.offset_us) for p in k2.placed] == [(93, 0), (2, 20_100)]
+    assert result.wait_frames(2, 2) == 1  # it aged one frame in the queue and then launched
