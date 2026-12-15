@@ -16,7 +16,8 @@ from tests.golden.tier1_fixture import GT_CONFIG, task_of
 
 from srs.core.settings import DEFAULT_MYSQL_PORT, DEFAULT_REDIS_PORT, Settings
 from srs.domain.errors import InvariantError
-from srs.domain.orbit.errors import WaveformTableInvalid
+from srs.domain.orbit.beam import BeamConfig
+from srs.domain.orbit.errors import BeamConfigInvalid, WaveformTableInvalid
 from srs.domain.tier1.capacity import admit_in_order
 from srs.domain.tier1.config import Priority, Weights
 from srs.domain.tier1.errors import ConfigInvalid
@@ -299,3 +300,31 @@ def test_waveform_settings_override_and_a_short_top_class_is_a_config_error(
         {**base, "SRS_FENCE_RANGE_MAX_KM": "none", "SRS_WAVEFORM_CLASS_LIMITS_KM": "500"},
     )
     assert Settings().waveform_table().r_max_m == 500_000.0  # no fence limit: nothing to hold
+
+
+def test_the_beamwidth_defaults_to_3_degrees_and_the_tx_beamwidth_follows_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    assert Settings().beam_config() == BeamConfig(3.0, 3.0)
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_BEAMWIDTH_DEG": "5"})
+    assert Settings().beam_config() == BeamConfig(5.0, 5.0)
+    _env(
+        monkeypatch,
+        {
+            **REQUIRED,
+            "SRS_DB_PASSWORD": "pw",
+            "SRS_BEAMWIDTH_DEG": "1",
+            "SRS_TX_BEAMWIDTH_DEG": "6",
+        },
+    )
+    assert Settings().beam_config() == BeamConfig(1.0, 6.0)
+
+
+@pytest.mark.parametrize("bad", ["2", "0", "4", "-3", "10"])
+def test_a_beamwidth_outside_1_3_5_is_refused_at_start_up(
+    monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_BEAMWIDTH_DEG": bad})
+    with pytest.raises(BeamConfigInvalid):
+        Settings().beam_config()

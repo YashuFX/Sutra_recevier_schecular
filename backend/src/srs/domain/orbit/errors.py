@@ -61,3 +61,11 @@ class GateInBlindRange(DomainError):  # noqa: N818 -- a physical condition (N-B3
         )
         self.gate_start_m = gate_start_m
         self.blind_range_m = blind_range_m
+
+
+class BeamConfigInvalid(DomainError):  # noqa: N818 -- the name states the condition (T1-02 style)
+    """The beamwidth is not one of the configured options (DEC-024) or the TX one is unusable."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(f"{field}: {message}")
+        self.field = field

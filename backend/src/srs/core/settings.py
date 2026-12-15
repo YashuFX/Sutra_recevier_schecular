@@ -18,6 +18,7 @@ from urllib.parse import quote
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from srs.domain.orbit.beam import BeamConfig
 from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.errors import WaveformTableInvalid
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
@@ -61,6 +62,8 @@ DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
 DEFAULT_CUE_K = 3.0
 DEFAULT_CUE_SIGMA_EPOCH_M = 1000.0
 DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY = 1000.0
+# Beamwidth (DEC-024, P04 D5): 1, 3 or 5 degrees, default 3; the TX beamwidth defaults to it.
+DEFAULT_BEAMWIDTH_DEG = 3.0
 # Tier 1 (P03). Weights: proposed architecture section 2 and GT T1-01 (w_m 0.15, w_r 0.10; NOT
 # Sutra's mapping, FND-010). Budgets: GT_CORE Tier 1 header / ARCHITECTURE section 8 (user: do not
 # judge whether 140 is enough). Priority values, default mission importance and the 600 s horizon:
@@ -130,6 +133,9 @@ class Settings(BaseSettings):
     cue_k: float = DEFAULT_CUE_K
     cue_sigma_epoch_m: float = DEFAULT_CUE_SIGMA_EPOCH_M
     cue_sigma_growth_m_per_day: float = DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY
+
+    beamwidth_deg: float = DEFAULT_BEAMWIDTH_DEG
+    tx_beamwidth_deg: float | None = None  # None: the same as beamwidth_deg (Physics P-N5)
 
     tier1_w_p: float = DEFAULT_TIER1_W_P
     tier1_w_t: float = DEFAULT_TIER1_W_T
@@ -209,6 +215,11 @@ class Settings(BaseSettings):
     def cue_model(self) -> CueModel:
         """The configured cue box growth model as a domain value."""
         return CueModel(self.cue_k, self.cue_sigma_epoch_m, self.cue_sigma_growth_m_per_day)
+
+    def beam_config(self) -> BeamConfig:
+        """The configured beamwidths as a validated domain value (DEC-024: {1, 3, 5} degrees)."""
+        tx_deg = self.beamwidth_deg if self.tx_beamwidth_deg is None else self.tx_beamwidth_deg
+        return BeamConfig(self.beamwidth_deg, tx_deg)
 
     def tier1_config(self) -> Tier1Config:
         """The configured Tier 1 weights, budgets and timing as a validated domain value.
