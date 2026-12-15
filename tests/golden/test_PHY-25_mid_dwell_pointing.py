@@ -58,7 +58,8 @@ def check_mid_dwell_pointing() -> None:
     """The PHY-25 assertions against the product `pointing_at`; AssertionError on a mismatch."""
     point = radar.pointing_at(SkyfieldPropagator(), orbit_of("T5"), SITE, T_START_US, DWELL_US)
     assert point.elevation_deg == pytest.approx(EXPECTED_EL_DEG, abs=ANGLE_TOL_DEG)
-    assert point.azimuth_deg == pytest.approx(EXPECTED_AZ_DEG, abs=ANGLE_TOL_DEG)
+    # No raw azimuth check (Physics F-01): at el 89.9622 deg the azimuth is ill-conditioned, 0.01
+    # deg of azimuth is 6.6e-6 deg of real angle; the GT criterion is the angle, asserted here.
     assert angle_deg(point, (EXPECTED_AZ_DEG, EXPECTED_EL_DEG)) <= ANGLE_TOL_DEG
 
 
