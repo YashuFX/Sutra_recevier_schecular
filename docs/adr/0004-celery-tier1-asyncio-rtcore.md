@@ -4,7 +4,7 @@
 |---|---|
 | Status | **ACCEPTED** (follows ADR 0001, DEC-010) |
 | Date | 2026-12-15 |
-| Deciders | User (stack, ADR 0001); Developer (this record) |
+| Deciders | User (stack, ADR 0001); Developer (this record); Architect (P00 re-look: prefetch 1 and the lock-expiry rule ratified as loop DEC-013, `acks_late` marked ASSUMPTION) |
 
 ## Context
 
@@ -21,7 +21,8 @@ Broker hops and ETA scheduling add tens of milliseconds of jitter that nothing c
 
 - **`planner-beat`** (Celery beat) schedules `tier1.plan_cycle` every `planner_period_s` (5 s, configuration). The beat schedule is in `srs.core.celery_app`, ported from Sutra `fast-scheduler-service/src/celery_app.py`.
 - **`planner-worker`** (Celery worker) runs `tier1.plan_cycle` and the TLE ingest task. It logs in to MySQL as `srs_planner` (A7).
-- The Celery app uses Redis as broker and result backend, the JSON serializer only (no pickle) and UTC (built in P00). P07 adds `acks_late` and a prefetch of 1 together with the first task.
+- The Celery app uses Redis as broker and result backend, the JSON serializer only (no pickle) and UTC (built in P00). P07 sets a worker prefetch of 1 together with the first task (DEC-013).
+- ASSUMPTION (P07 decides, with a test): whether `tier1.plan_cycle` uses `acks_late`. With the Redis transport an unacknowledged task is redelivered only after the broker visibility timeout (one hour by default), so a late-acked cycle can replay long after beat has started newer ones. A periodic cycle is better acknowledged early, or given `expires` = `planner_period_s`, so a stale cycle is dropped rather than run; beat issues the next one within 5 s anyway.
 - **One cycle at a time:** the task takes a Redis lock (`SET NX EX`) and skips the cycle if it is held. A cycle that runs long is not stacked behind the next one. If the lock expires while a cycle still runs, admission stays safe, because it is a conditional `UPDATE ... WHERE state='WAITING'` (ADR 0003).
 - A task body is a thin shell: it builds a session and calls one use case in `srs.app`. The decision logic is in `srs.domain.tier1` and knows nothing about Celery (A1, A2).
 - Tier 1 never talks to hardware (A4).
@@ -53,4 +54,4 @@ Broker hops and ETA scheduling add tens of milliseconds of jitter that nothing c
 
 - P00 ships the Celery app skeleton (no tasks, empty beat schedule) and placeholder compose services for `planner-beat`, `planner-worker` and `rtcore`.
 - P07 adds `tier1.plan_cycle`, the lock and the planner services; P08 adds rtcore; P09 adds the soak that tests the asyncio choice.
-- Lint rules keep the boundary: the import-linter contract allows only `srs.services.rtcore_main` to reach `adapters.hw`, and no module under `srs.domain` or `srs.app` imports `celery`.
+- Lint rules keep the boundary: the import-linter contract allows only `srs.services.rtcore_main` to reach `adapters.hw`, and no module under `srs.domain` or `srs.app` imports `celery`. P01 adds a contract that forbids `celery` and `srs.core.celery_app` in `srs.services.rtcore_main` and `srs.adapters.hw` (the domain is already covered by the A1 allow-list), so rtcore can never become a Celery task by an import.

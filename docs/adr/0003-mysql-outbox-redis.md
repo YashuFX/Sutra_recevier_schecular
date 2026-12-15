@@ -4,7 +4,7 @@
 |---|---|
 | Status | **ACCEPTED** (follows ADR 0001, DEC-010) |
 | Date | 2026-12-15 |
-| Deciders | User (stack, ADR 0001); Developer (this record) |
+| Deciders | User (stack, ADR 0001); Developer (this record); Architect (P00 re-look: append-only `event` grants and the lock-expiry rule ratified as loop DEC-013, the rest of the P06 detail marked ASSUMPTION) |
 
 ## Context
 
@@ -27,18 +27,20 @@ PostgreSQL would have given `LISTEN/NOTIFY` and `EXCLUDE` constraints. MySQL has
 
 ### An outbox: the `event` table
 
-- Every state change that the console, the audit trail or another service must see inserts an `event` row **in the same transaction**: `id BIGINT AUTO_INCREMENT` (the resume cursor), `type`, `aggregate`, `aggregate_id`, `payload JSON`, `created_us`.
-- The `id` order is the event order. A consumer remembers the last `id` it handled and resumes with `WHERE id > ?`.
-- Rows are append-only: the application logins have `INSERT` and `SELECT` on `event`, never `UPDATE` or `DELETE`. Retention is a separate job run by `srs_migrate`.
+- Every state change that the console, the audit trail or another service must see inserts an `event` row **in the same transaction**. ASSUMPTION (the schema is P06's to confirm): the columns are `id BIGINT AUTO_INCREMENT` (the resume cursor), `type`, `aggregate`, `aggregate_id`, `payload JSON`, `created_us`.
+- The `id` order is the event order. A consumer remembers the last `id` it handled and resumes with `WHERE id > ?`. ASSUMPTION (P06 / P11 must prove it against API-07 and API-08): with several concurrent writers an `AUTO_INCREMENT` id is allocated at insert but becomes visible at commit, so a reader can see id n+1 before id n commits and skip n. The relay must handle this gap (for example, hold the cursor at the first missing id until a short timeout, or serialise event inserts); loop finding FND-006.
+- Rows are append-only (DEC-013): the application logins have `INSERT` and `SELECT` on `event`, never `UPDATE` or `DELETE`. ASSUMPTION (decided in P06 / P11, not bound here): retention runs as a separate job under a login that holds only `DELETE` on `event` (least privilege), not under the DDL-capable `srs_migrate`.
 
 ### Redis is a wake-up, never the truth
 
 - After the transaction **commits**, the writer sends `PUBLISH events <event id>`. A lost wake-up costs latency only: every consumer also polls `event` on a timer, so nothing depends on pub/sub delivery.
-- The same Redis is the Celery broker and result backend (ADR 0004) and holds the Tier 1 cycle lock (`SET key NX EX`). A lock that expires is safe because admission is a conditional update.
+- The same Redis is the Celery broker and result backend (ADR 0004) and holds the Tier 1 cycle lock (`SET key NX EX`). A lock that expires is safe because admission is a conditional update (DEC-013).
 - Nothing is read from Redis to decide a plan, a frame or an admission. Losing Redis stops Tier 1 and the live console feed; it does not lose data, and rtcore keeps sending the frames already planned.
 - Redis requires a password from a secret file; it publishes no port outside `127.0.0.1`.
 
 ### How A7, A8 and A9 are enforced (built in P06)
+
+The mechanisms are those of ADR 0001. The column names below (`sent_us`, the status values) are ASSUMPTIONs that P06 confirms with DB-01 to DB-05.
 
 | Rule | Mechanism |
 |---|---|
