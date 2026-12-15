@@ -1,0 +1,7 @@
+# hadolint config (PLT-G01, PLT-G08): 0 errors, and a warning also fails the lint.
+# No rule is ignored: DL3006/DL3007 keep base images tagged and never `latest`.
+# Ported from DATS_Samay_Scheduler/.hadolint.yaml (RULES R1.6).
+failure-threshold: warning
+trustedRegistries:
+  - docker.io
+  - ghcr.io
