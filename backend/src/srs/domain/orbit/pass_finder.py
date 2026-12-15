@@ -27,6 +27,7 @@ from enum import Enum
 import numpy as np
 from numpy.typing import NDArray
 
+from srs.domain.errors import InvariantError
 from srs.domain.orbit.ports import FloatArray, SampleFn, TimesUs
 from srs.domain.orbit.site import RadarSite
 from srs.domain.orbit.visibility import in_fence, off_boresight_deg
@@ -168,6 +169,8 @@ def _refine(sample: SampleFn, radar: RadarSite, scan: _Scan, run: tuple[int, int
 
 def find_passes(sample: SampleFn, radar: RadarSite, start_us: int, end_us: int) -> PassSearch:
     """All passes with AOS in [start, end), refined to 1 ms; those under T_min are rejected."""
+    if end_us < start_us:
+        raise InvariantError("end_us", "the search window must not end before it starts")
     scan = _scan(sample, radar, start_us, end_us)
     accepted: list[PassWindow] = []
     rejected: list[RejectedPass] = []

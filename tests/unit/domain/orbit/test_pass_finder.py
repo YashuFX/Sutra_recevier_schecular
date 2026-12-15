@@ -12,8 +12,10 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import numpy as np
+import pytest
 from numpy.typing import NDArray
 
+from srs.domain.errors import InvariantError
 from srs.domain.orbit.pass_finder import (
     COARSE_STEP_US,
     PassSearch,
@@ -154,10 +156,21 @@ def test_an_azimuth_gap_in_the_fence_splits_the_pass() -> None:
     assert len(found.passes) == 2
 
 
+def test_a_window_that_ends_before_it_starts_is_refused() -> None:
+    """P02-R1-F10: a typed error, not a silent empty result."""
+    sample = v_shaped(BASE_US + 100 * US_PER_SECOND, 60 * US_PER_SECOND)
+    with pytest.raises(InvariantError):
+        find_passes(sample, RADAR, WINDOW_END_US, BASE_US)
+    assert find_passes(sample, RADAR, BASE_US, BASE_US) == PassSearch((), ())
+
+
 def test_the_range_limit_cuts_the_pass() -> None:
     """A satellite inside the angular box but beyond range_max is not in the fence."""
     fence = Fence(0.0, 90.0, -180.0, 180.0, 60.0, 90.0, 0.0, 500.0, 30.0)
-    direction = lambda times_us: tilted(np.full(times_us.shape, 10.0))  # noqa: E731
+
+    def direction(times_us: TimesUs) -> NDArray[np.float64]:
+        return tilted(np.full(times_us.shape, 10.0))
+
     assert run(samples_of(direction, range_m=400_000.0), RadarSite(RADAR.site, fence)).passes != ()
     assert run(
         samples_of(direction, range_m=600_000.0), RadarSite(RADAR.site, fence)
