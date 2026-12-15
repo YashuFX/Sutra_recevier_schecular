@@ -1,0 +1,17 @@
+# Allow-list: the build context is the repo root, so everything not named here is kept out of
+# the image and out of the daemon (secrets, .env, .git, loop files, caches, tests).
+# Ported from DATS_Samay_Scheduler/.dockerignore (RULES R1.6).
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!contracts/pyproject.toml
+!contracts/src
+!backend/pyproject.toml
+!backend/src
+!backend/alembic.ini
+!backend/migrations
+!hwsim/pyproject.toml
+!hwsim/src
+**/__pycache__
+**/*.pyc

@@ -1,0 +1,29 @@
+# Production override (stub, P00): images by tag <sha> (built once, never on the server), secrets
+# from files outside the repo (set the *_FILE variables in the environment), no published
+# database or Redis port, restart always. Full release hardening (digest-pinned export and
+# import, secrets runbook, TLS proxy) arrives in P16.
+#   GIT_SHA=<sha> docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+x-prod-image: &prod-image
+  image: srs-api:${GIT_SHA:?set GIT_SHA to the released commit}
+  pull_policy: never
+
+services:
+  db:
+    restart: always
+    ports: !reset []
+  db-test:
+    ports: !reset []
+  redis:
+    restart: always
+    ports: !reset []
+  migrate:
+    <<: *prod-image
+    build: !reset null
+    environment:
+      SRS_ENV: prod
+  api:
+    <<: *prod-image
+    build: !reset null
+    restart: always
+    environment:
+      SRS_ENV: prod

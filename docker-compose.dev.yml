@@ -1,0 +1,26 @@
+# Dev override (stub, P00): bind-mount the sources, reload on change, DEBUG logs.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait
+# Sources are mounted read-only and shadow the installed copy through PYTHONPATH.
+x-dev-env: &dev-env
+  SRS_ENV: dev
+  SRS_LOG_LEVEL: DEBUG
+  PYTHONPATH: /app/contracts/src:/app/backend/src
+
+services:
+  api:
+    command:
+      - uvicorn
+      - srs.main:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --reload
+      - --reload-dir
+      - /app/backend/src
+    environment:
+      <<: *dev-env
+    volumes:
+      - ./contracts/src:/app/contracts/src:ro
+      - ./backend/src:/app/backend/src:ro

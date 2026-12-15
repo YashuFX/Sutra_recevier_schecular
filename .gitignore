@@ -34,3 +34,4 @@ loop_dev_plan/
 .claude/
 CLAUDE.md
 AGENTS.md
+secrets/

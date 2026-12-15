@@ -1,0 +1,130 @@
+# Root tool configuration: the machine-checked form of loop_dev_plan/RULES.md (R3, R4).
+# Ported from DATS_Samay_Scheduler/pyproject.toml (RULES R1.6), renamed for srs.
+# The uv workspace (ADR 0001): one lockfile for contracts, backend and hwsim;
+# each member has its own pyproject.toml. Dev tools live in the root `dev` group.
+# Rule for agents: you may ADD rules here; removing or weakening one needs a DEC entry.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100                       # R3.2
+src = ["contracts/src", "backend/src", "hwsim/src", "scripts"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F",    # pycodestyle, pyflakes
+  "I",              # import order
+  "B",              # bugbear
+  "UP",             # pyupgrade (py312 idioms)
+  "N",              # naming
+  "S",              # bandit security checks (R6.7)
+  "SIM", "RUF", "PT", "ASYNC",
+  "T20",            # no print outside scripts/ (R3.2)
+  "DTZ",            # naive datetimes banned (R4.1)
+  "PGH",            # no blanket `type: ignore` / `noqa` (R3.1)
+  "ERA",            # no commented-out code (R3.10)
+  "C90",            # cyclomatic complexity (R3.3)
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915",  # returns/branches/args/statements (R3.3)
+  "PLR2004",        # magic numbers in comparisons (R3.5)
+  "TID251",         # banned APIs below (R3.7, R4.3)
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-statements = 30   # proxy for "function <= 40 lines" (R3.3)
+max-branches = 10
+max-args = 6
+max-returns = 6
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.now".msg = "Use the injected Clock (RULES R3.7)."
+"datetime.datetime.utcnow".msg = "Naive time is banned (RULES R4.1)."
+"datetime.datetime.today".msg = "Use the injected Clock (RULES R3.7)."
+"datetime.date.today".msg = "Use the injected Clock (RULES R3.7)."
+"time.time".msg = "Use the Clock, or time.monotonic_ns() for durations (RULES R3.7, R4.3)."
+"time.time_ns".msg = "Use the Clock, or time.monotonic_ns() for durations (RULES R3.7, R4.3)."
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["T20"]
+"**/core/clock.py" = ["TID251"]          # the only place allowed to read the wall clock
+"**/tests/**" = ["S101", "PLR2004"]      # assert and literal expected values are fine in tests
+"tests/**" = ["S101", "PLR2004"]
+"**/migrations/versions/*" = ["S608"]    # DDL built from module constants, no input interpolated
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true                                         # R3.1
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+warn_unused_ignores = true
+warn_unreachable = true
+# Several conftest.py / test files share names: with explicit package bases mypy names each
+# file from the repo root, except the src trees named below.
+explicit_package_bases = true
+mypy_path = ["contracts/src", "backend/src", "hwsim/src"]
+# Package test dirs (contracts/tests, backend/tests, hwsim/tests) are added when they get files.
+files = ["contracts/src", "backend/src", "backend/migrations", "hwsim/src", "tests", "scripts"]
+plugins = ["pydantic.mypy"]                           # pydantic is a dependency since P00 S2
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[[tool.mypy.overrides]]
+module = ["celery", "celery.*", "kombu", "kombu.*"]   # celery ships no type information
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["skyfield", "skyfield.*", "sgp4", "sgp4.*"]   # no types shipped (Skyfield, sgp4)
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers -W error --import-mode=importlib"
+timeout = 30                            # RULES R5.4; system tests get their own
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+  "gate(id): golden/gate test bound to a gate ID in loop_dev_plan/golden_tests",
+  "unit", "integration", "system", "slow",
+]
+
+[tool.coverage.run]
+branch = true                           # RULES R5.3: coverage is branch coverage
+source_pkgs = ["srs_contracts", "srs", "srs_hwsim"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 75                         # floor = backend total (R5.3); domain >= 85 % in `make gate` (DEC-011)
+exclude_also = ["if TYPE_CHECKING:"]
+
+[tool.uv]
+required-version = "==0.13.1"           # same uv on the host and in the image (P00 ASSUMPTION)
+
+[tool.uv.workspace]
+members = ["contracts", "backend", "hwsim"]
+
+[tool.uv.sources]
+srs-contracts = { workspace = true }
+srs = { workspace = true }
+srs-hwsim = { workspace = true }
+
+[dependency-groups]
+# Exact pins only (RULES R3.11); transitive versions are pinned in uv.lock.
+dev = [
+  "srs-contracts",
+  "srs",
+  "srs-hwsim",
+  "ruff==0.17.1",
+  "mypy==2.4.0",
+  "pytest==9.1.1",
+  "pytest-cov==7.1.0",
+  "import-linter==2.15",
+  "pre-commit==4.7.0",
+  "pytest-timeout==2.4.0",
+  "hypothesis==6.170.14",
+  "httpx2==2.16.0",                     # starlette TestClient transport for the API tests
+]

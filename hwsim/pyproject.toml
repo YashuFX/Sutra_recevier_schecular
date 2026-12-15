@@ -1,0 +1,13 @@
+[project]
+name = "srs-hwsim"
+version = "0.1.0"
+description = "Sutra radar board (ICD v3) emulator for development and tests."
+requires-python = ">=3.12,<3.13"
+dependencies = ["srs-contracts"]
+
+[build-system]
+requires = ["uv_build==0.13.1"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+srs-contracts = { workspace = true }

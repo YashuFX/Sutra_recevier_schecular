@@ -1,0 +1,28 @@
+[project]
+name = "srs"
+version = "0.1.0"
+description = "Sutra receiver scheduler backend: planner (Tier 1), API and rtcore (Tier 2)."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic==1.20.1",                  # migrations (T7); readiness reads the script head
+    "asyncmy==0.2.11",                  # async MySQL driver for the API (ADR 0001)
+    "celery[redis]==5.6.2",             # Tier 1 beat/worker app on the Redis transport (DEC-010)
+    "cryptography==46.0.3",             # MySQL 8.4 caching_sha2_password for PyMySQL / asyncmy
+    "fastapi==0.162.0",                 # REST API
+    "opentelemetry-api==1.45.2",        # fastapi 0.162 imports it; 1.46+ warns on import (-W error)
+    "prometheus-client==0.26.0",        # /metrics
+    "pydantic-settings==2.16.2",        # SRS_* settings with *_FILE secrets
+    "pymysql==1.1.2",                   # sync MySQL driver for alembic and Celery workers
+    "redis==7.1.0",                     # readiness PING and Celery transport
+    "sqlalchemy[asyncio]==2.1.8",       # engine for readiness / later repositories
+    "srs-contracts",
+    "structlog==26.1.0",                # JSON logs
+    "uvicorn==0.54.0",                  # ASGI server
+]
+
+[build-system]
+requires = ["uv_build==0.13.1"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+srs-contracts = { workspace = true }
