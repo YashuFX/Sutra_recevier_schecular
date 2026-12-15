@@ -62,7 +62,7 @@ def test_every_built_image_runs_as_uid_10001_with_a_healthcheck() -> None:
         assert config["User"].split(":")[0] == UID, image
         assert config["Healthcheck"]["Test"][0] == "CMD", image
         ran = subprocess.run(  # noqa: S603 -- fixed argv
-            ["docker", "run", "--rm", "--entrypoint", "id", image, "-u"],  # noqa: S607
+            ["docker", "run", "--rm", "--entrypoint", "id", image, "-u"],  # noqa: S607 -- docker from PATH
             capture_output=True,
             text=True,
             check=False,

@@ -22,7 +22,7 @@ EXEC_MODE = 0o755
 
 def run_script(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 -- fixed argv
-        ["python3", "-I", str(SCRIPT)],  # noqa: S607
+        ["python3", "-I", str(SCRIPT)],  # noqa: S607 -- python3 from PATH
         capture_output=True,
         text=True,
         check=False,
