@@ -21,6 +21,11 @@ sampled too, so a pass whose AOS lies in the last coarse step is not missed (Sam
 `aos_range_m` / `los_range_m` carry the range at the two edges (P03 N5): range is convex over one
 pass, so the larger of the two is the pass's R_max, the input a dwell needs (DEC-023).
 
+A window can hide an out-of-fence gap shorter than the coarse step (Physics F-04, D2: a 1.6 s
+graze above el_max was merged in the P02 sweep). The window is where to look, not a promise that
+every instant of it is inside: the look builder re-checks the fence at each look's mid-dwell with
+`look_in_fence` (`look_check.py`) and defers a look outside it as `OUT_OF_FENCE`.
+
 `tca_us` is the minimum **off-boresight** angle, not the closest approach (Physics F-05): a rule
 that needs the nearest range (SNR, revisit) calls `min_range_us`, which can lie at an edge of the
 window (PHY-14: the AOS edge, 440.929 km; PHY-13: the LOS edge, 900.481 km).
