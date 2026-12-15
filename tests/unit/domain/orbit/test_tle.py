@@ -184,3 +184,28 @@ def test_unparseable_line_1_is_an_invariant_error_on_the_field() -> None:
     with pytest.raises(InvariantError) as raised:
         OrbitElementSet.from_lines("1 ZZZZZU" + line1[8:], line2, "src", INGESTED_US)
     assert raised.value.field == "line1"
+
+
+def test_a_wrong_line_mark_and_a_wrong_length_are_format_rejects() -> None:
+    line1, line2 = load_tle("T3")
+    assert check_pair(line1, "3 " + line2[2:]) is TleRejectReason.FORMAT
+    assert check_pair(line1 + " ", line2) is TleRejectReason.FORMAT
+    assert check_pair(line1[:-1] + "x", line2) is TleRejectReason.FORMAT
+
+
+def test_an_unparseable_epoch_or_mean_motion_field_is_a_format_reject() -> None:
+    line1, line2 = load_tle("T3")
+    assert check_pair(refresh(line1[:20] + "xxx.xxxxxxxx" + line1[32:]), line2) is (
+        TleRejectReason.FORMAT
+    )
+
+
+def test_a_record_that_passes_the_pair_check_but_not_the_set_is_a_format_reject() -> None:
+    # check_pair does not read the epoch year, but from_lines must parse it: the batch records
+    # FORMAT for the record and goes on.
+    line1, line2 = load_tle("T3")
+    broken = refresh(line1[:18] + "xx" + line1[20:])
+    assert check_pair(broken, line2) is None
+    batch = parse_tle_text(f"{broken}\n{line2}\n", "x", INGESTED_US)
+    assert batch.accepted == ()
+    assert [r.reason for r in batch.rejected] == [TleRejectReason.FORMAT]
