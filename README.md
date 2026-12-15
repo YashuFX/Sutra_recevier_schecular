@@ -22,8 +22,8 @@ The code is built phase by phase in a gated development loop. Every phase has go
 | P03 | Tier 1 mission planner (score, rx-beam and tx-time budgets) |
 | P04 | Tier 2 frame scheduler (classes, EDF, search share, spill-over) |
 | P05 | Look compiler and ICD v3 codec |
-| P06 | Persistence (PostgreSQL, ownership grants, outbox) |
-| P07 | REST API, experiment control, planner service |
+| P06 | Persistence (MySQL, ownership grants, triggers, outbox) |
+| P07 | REST API, experiment control, Celery planner |
 | P08 | Real-time core and hardware gateway |
 | P09 | Hardware simulator and 1 h soak |
 | P10 | Tracker and closed loop (K+3) |
