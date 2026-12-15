@@ -1,9 +1,13 @@
 """The propagator port value object and the site: shapes and ranges are checked (P02 T1).
 
-Ported from DATS_Samay_Scheduler/backend/tests/unit/domain/test_ephemeris_ports.py (RULES R1.6).
+Ported from DATS_Samay_Scheduler/backend/tests/unit/domain/test_ephemeris_ports.py (RULES R1.6);
+the fence box (DEC-020) replaces Samay's cone half angle.
 """
 
 from __future__ import annotations
+
+import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -17,7 +21,7 @@ from srs.domain.orbit.ports import (
     TopoSamples,
     propagator_sampler,
 )
-from srs.domain.orbit.site import RadarSite, Site
+from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
 
 SITE = Site(13.0389, 77.5124, 920.0)
 
@@ -68,23 +72,58 @@ def test_site_refuses_out_of_range_coordinates(lat: float, lon: float) -> None:
         Site(lat, lon, 0.0)
 
 
-def test_radar_site_defaults_are_the_configured_test_values() -> None:
-    radar = RadarSite(SITE)
-    assert radar.boresight_enu == (0.0, 0.0, 1.0)
-    assert radar.fov_half_angle_deg == 30.0
-    assert radar.t_min_s == 20
+FENCE = Fence(
+    boresight_az_deg=0.0,
+    boresight_el_deg=35.3,
+    az_min_deg=-60.0,
+    az_max_deg=60.0,
+    el_min_deg=10.0,
+    el_max_deg=70.0,
+    range_min_km=0.0,
+    range_max_km=2000.0,
+    scan_limit_deg=70.0,
+)
+
+
+def test_radar_site_keeps_its_fence_and_the_t_min_default() -> None:
+    radar = RadarSite(SITE, FENCE)
+    assert radar.fence is FENCE
+    assert radar.t_min_s == DEFAULT_T_MIN_S == 20
+
+
+def test_the_boresight_vector_follows_az_and_el() -> None:
+    east_up = replace(FENCE, boresight_az_deg=90.0, boresight_el_deg=45.0)
+    assert east_up.boresight_enu == pytest.approx((math.sqrt(0.5), 0.0, math.sqrt(0.5)), abs=1e-12)
+    zenith = replace(FENCE, boresight_el_deg=90.0)
+    assert zenith.boresight_enu == pytest.approx((0.0, 0.0, 1.0), abs=1e-12)
+
+
+def test_radar_site_refuses_a_non_positive_t_min() -> None:
+    with pytest.raises(InvariantError) as raised:
+        RadarSite(SITE, FENCE, t_min_s=0)
+    assert raised.value.field == "t_min_s"
 
 
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("fov_half_angle_deg", 0.0),
-        ("fov_half_angle_deg", 90.5),
-        ("t_min_s", 0),
-        ("boresight_enu", (0.0, 0.0, 0.0)),
+        ("boresight_el_deg", 90.5),
+        ("az_max_deg", -61.0),  # below az_min
+        ("az_min_deg", -181.0),
+        ("az_max_deg", 181.0),
+        ("el_max_deg", 9.0),  # below el_min
+        ("el_max_deg", 91.0),
+        ("range_min_km", -1.0),
+        ("range_max_km", 0.0),  # not above range_min
+        ("scan_limit_deg", 0.0),
+        ("scan_limit_deg", 180.5),
     ],
 )
-def test_radar_site_refuses_a_bad_setting(field: str, value: object) -> None:
+def test_fence_refuses_a_bad_limit_and_names_the_field(field: str, value: float) -> None:
     with pytest.raises(InvariantError) as raised:
-        RadarSite(SITE, **{field: value})  # type: ignore[arg-type]  # a deliberately wrong value
+        replace(FENCE, **{field: value})
     assert raised.value.field == field
+
+
+def test_a_fence_without_an_upper_range_limit_is_valid() -> None:
+    assert replace(FENCE, range_max_km=None).range_max_km is None

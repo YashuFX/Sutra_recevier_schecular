@@ -14,3 +14,6 @@ FRAME_GRID_PERIOD_US = US_PER_MINUTE
 # The send lead is at least one frame: a plan can never be sent after its frame starts
 # (ARCHITECTURE section 3: tick k plans frame k + lead_frames; 2 default, 3 and 4 fallbacks).
 MIN_LEAD_FRAMES = 1
+
+# One millisecond is 10^3 us: the lattice AOS and LOS are reported on (GT PHY-10, to 1 ms).
+US_PER_MS = 1_000
