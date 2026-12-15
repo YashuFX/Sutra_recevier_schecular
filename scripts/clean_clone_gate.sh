@@ -98,7 +98,7 @@ parse_args() {
 
 preflight() {
   local tool
-  for tool in git docker make uv ss jq; do
+  for tool in git docker make uv ss python3; do
     command -v "$tool" >/dev/null || die "$tool is required but not on PATH"
   done
   [ -d "$ROOT/loop_dev_plan/golden_tests" ] || die "$ROOT/loop_dev_plan is missing: nothing to copy into the clone"

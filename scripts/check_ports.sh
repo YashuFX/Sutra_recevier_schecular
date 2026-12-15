@@ -23,6 +23,8 @@ readonly ALLOWED_PORTS=(57306 57307 57379 28080 28081 28090 28091 23100 58306 58
 readonly FORBIDDEN_PORTS=(5432 6379 3000 3306 8000 8001 8002 8003 8004 55432 18080 18090 18091)
 readonly LOOPBACK=127.0.0.1
 readonly MAX_PORT=65535
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+readonly SCRIPT_DIR
 
 contains() { # contains NEEDLE ITEM...
   local needle=$1 item
@@ -39,9 +41,7 @@ published() { # published DIR FILE...: "service host_ip port protocol" per publi
   local args=() file
   for file in "$@"; do args+=(-f "$file"); done
   GIT_SHA="${GIT_SHA:-ports-check}" docker compose --project-directory "$dir" "${args[@]}" \
-    --profile '*' config --format json |
-    jq -r '.services | to_entries[] | .key as $s | (.value.ports // [])[]
-           | "\($s) \(.host_ip // "-") \(.published) \(.protocol // "tcp")"'
+    --profile '*' config --format json | python3 -I "$SCRIPT_DIR/compose_ports.py"
 }
 
 judge() { # judge LABEL < lines of "service host_ip port protocol"; prints problems, returns 1
