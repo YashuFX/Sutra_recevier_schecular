@@ -150,3 +150,23 @@ def test_an_invalid_fence_is_refused_when_the_domain_value_is_built(
     _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_FENCE_SCAN_LIMIT_DEG": "0"})
     with pytest.raises(InvariantError):
         Settings().radar_site()
+
+
+def test_the_cue_model_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P02 T4 ASSUMPTION: k 3 (the PHY-23 3-sigma box) and kilometre-class error growth."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    model = Settings().cue_model()
+    assert (model.k, model.sigma_epoch_m, model.sigma_growth_m_per_day) == (3.0, 1000.0, 1000.0)
+    _env(
+        monkeypatch,
+        {
+            **REQUIRED,
+            "SRS_DB_PASSWORD": "pw",
+            "SRS_CUE_K": "2",
+            "SRS_CUE_SIGMA_GROWTH_M_PER_DAY": "500",
+        },
+    )
+    assert (Settings().cue_model().k, Settings().cue_model().sigma_growth_m_per_day) == (2.0, 500.0)
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_CUE_K": "0"})
+    with pytest.raises(InvariantError):
+        Settings().cue_model()

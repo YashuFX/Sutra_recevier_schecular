@@ -18,6 +18,7 @@ from urllib.parse import quote
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
 
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
@@ -46,6 +47,12 @@ DEFAULT_FENCE_EL_MAX_DEG = 70.0
 DEFAULT_FENCE_RANGE_MIN_KM = 0.0
 DEFAULT_FENCE_RANGE_MAX_KM = 2000.0
 DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
+# Cue box (P02 T4, PHY-23). ASSUMPTION: no golden fixes k or the error growth. k = 3 is the
+# 3-sigma box of GT PHY-23; the epoch error and the growth per day are first-order kilometre-class
+# SGP4 along-track figures (Vallado and Cefola 2012 AAS 12-202; Flohrer et al. 2008).
+DEFAULT_CUE_K = 3.0
+DEFAULT_CUE_SIGMA_EPOCH_M = 1000.0
+DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY = 1000.0
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
 
@@ -83,6 +90,9 @@ class Settings(BaseSettings):
     fence_range_max_km: float | None = DEFAULT_FENCE_RANGE_MAX_KM
     fence_scan_limit_deg: float = DEFAULT_FENCE_SCAN_LIMIT_DEG
     t_min_s: int = DEFAULT_T_MIN_S  # ASSUMPTION (as in Samay): shortest pass worth planning
+    cue_k: float = DEFAULT_CUE_K
+    cue_sigma_epoch_m: float = DEFAULT_CUE_SIGMA_EPOCH_M
+    cue_sigma_growth_m_per_day: float = DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY
 
     redis_host: str = "localhost"
     redis_port: int = DEFAULT_REDIS_PORT
@@ -125,6 +135,10 @@ class Settings(BaseSettings):
             ),
             self.t_min_s,
         )
+
+    def cue_model(self) -> CueModel:
+        """The configured cue box growth model as a domain value."""
+        return CueModel(self.cue_k, self.cue_sigma_epoch_m, self.cue_sigma_growth_m_per_day)
 
     def _mysql_url(self, scheme: str) -> str:
         user = quote(self.db_user, safe="")
