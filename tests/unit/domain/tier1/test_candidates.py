@@ -131,6 +131,13 @@ def test_policy_refuses_non_positive_values(kwargs: dict[str, int]) -> None:
         CandidatePolicy(**{**base, **kwargs})  # type: ignore[arg-type]  # keyword dict of ints
 
 
+def test_a_given_dwell_above_the_revisit_is_a_config_error_d9() -> None:
+    with pytest.raises(InvariantError, match="revisit_us"):
+        CandidatePolicy(Priority.NORMAL, revisit_us=100_000, n_pulses=10, dwell_us=133_430)
+    kept = CandidatePolicy(Priority.NORMAL, revisit_us=133_430, n_pulses=10, dwell_us=133_430)
+    assert kept.dwell_us == kept.revisit_us
+
+
 def test_a_last_seen_object_gets_a_revisit_urgency_term() -> None:
     seen = CandidatePolicy(Priority.NORMAL, 1_000_000, 10, last_seen_us=NOW_US - 500_000)
     one = PassSearch((window(NOW_US + 60 * US_PER_SECOND, NOW_US + 200 * US_PER_SECOND),), ())

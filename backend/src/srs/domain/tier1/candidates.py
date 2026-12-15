@@ -67,6 +67,8 @@ class CandidatePolicy:
             raise InvariantError("policy", "revisit_us and n_pulses must be > 0")
         if self.dwell_us is not None and self.dwell_us <= 0:
             raise InvariantError("dwell_us", "must be > 0")
+        if self.dwell_us is not None and self.dwell_us > self.revisit_us:
+            raise InvariantError("dwell_us", "must not exceed revisit_us (P04 D9)")
 
 
 def minimum_dwell_us(n_pulses: int, max_range_m: float) -> int:

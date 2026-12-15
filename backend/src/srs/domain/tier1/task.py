@@ -44,6 +44,10 @@ class Tier1Task:
             raise InvariantError("score", "must be a finite number")
         if self.dwell_us <= 0 or self.revisit_us <= 0:
             raise InvariantError("dwell_us", "dwell_us and revisit_us must be > 0")
+        if self.dwell_us > self.revisit_us:
+            # P03 PHASE-CHECK P03-PHY-F02 / P04 D9: occupancy > 1 cannot be executed; refusing it
+            # here keeps it from hiding as a TX_BUDGET wait in every cycle.
+            raise InvariantError("dwell_us", "must not exceed revisit_us (occupancy > 1)")
         if self.end_us < self.need_us:
             raise InvariantError("end_us", "a task cannot end before it is needed")
 
