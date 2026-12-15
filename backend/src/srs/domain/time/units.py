@@ -7,6 +7,10 @@ US_PER_SECOND = 1_000_000
 SECONDS_PER_MINUTE = 60
 US_PER_MINUTE = SECONDS_PER_MINUTE * US_PER_SECOND
 
+# One civil day is 86 400 s (24 h of 3600 s); leap seconds are not counted here.
+SECONDS_PER_DAY = 86_400
+US_PER_DAY = SECONDS_PER_DAY * US_PER_SECOND
+
 # A frame must divide the minute so that a whole UTC minute is always a frame boundary and
 # NEXT_MINUTE lands on the grid (P01 T2, ARCHITECTURE section 3).
 FRAME_GRID_PERIOD_US = US_PER_MINUTE

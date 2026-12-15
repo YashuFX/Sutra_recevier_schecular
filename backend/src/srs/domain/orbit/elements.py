@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from srs.domain.errors import InvariantError
-from srs.domain.time.units import US_PER_SECOND
+from srs.domain.time.units import US_PER_DAY
 
 TLE_LINE_LEN = 69  # NORAD two-line element format: 69 columns, the last one is the checksum
 CHECKSUM_MOD = 10  # modulo-10 checksum of columns 1-68 (NORAD TLE format)
@@ -26,8 +26,6 @@ _ALPHA5_FIRST = 10  # A = 10, so A0001 = 100001
 _ALPHA5_BASE = 10_000
 # Two-digit TLE years: 57-99 are 19xx, 00-56 are 20xx (NORAD convention; Sputnik was 1957).
 _YEAR_PIVOT = 57
-_SECONDS_PER_DAY = 86_400
-_US_PER_DAY = _SECONDS_PER_DAY * US_PER_SECOND
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -53,7 +51,7 @@ def tle_epoch_us(line1: str) -> int:
     whole_day, fraction = line1[EPOCH_DAY_FIELD].strip().split(".")
     start = datetime(year, 1, 1, tzinfo=UTC) + timedelta(days=int(whole_day) - 1)
     scale: int = 10 ** len(fraction)
-    fraction_us = int(fraction) * _US_PER_DAY // scale
+    fraction_us = int(fraction) * US_PER_DAY // scale
     start_us: int = (start - _UNIX_EPOCH) // timedelta(microseconds=1)
     return start_us + fraction_us
 

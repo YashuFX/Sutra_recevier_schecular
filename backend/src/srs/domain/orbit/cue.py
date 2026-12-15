@@ -18,8 +18,7 @@ import math
 from dataclasses import dataclass
 
 from srs.domain.errors import InvariantError
-
-US_PER_DAY = 86_400_000_000  # 24 h of 3600 s of 10^6 us (calendar definition, no leap seconds)
+from srs.domain.time.units import US_PER_DAY
 
 
 @dataclass(frozen=True, slots=True)

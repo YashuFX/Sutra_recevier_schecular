@@ -25,13 +25,11 @@ from skyfield.api import load
 from skyfield.timelib import Time, Timescale
 
 from srs.domain.errors import DomainError
-from srs.domain.time.units import US_PER_SECOND
+from srs.domain.time.units import SECONDS_PER_DAY, US_PER_DAY, US_PER_SECOND
 
 PINNED_SKYFIELD_VERSION = "1.55"
 PINNED_IERS_SHA256 = "c7d7536d898dfa9f8cd43e8044ff51e108cc8289675a13fee9822010a1c4935c"
 IERS_FILE = "iers.npz"
-S_PER_DAY = 86_400
-US_PER_DAY = S_PER_DAY * US_PER_SECOND
 UNIX_EPOCH_ISO_YEAR = 1970
 LEAP_CHECK_TOLERANCE_S = 1e-6  # leap seconds are whole numbers; anything else is a bad table
 DUT1_CHECK_TOLERANCE_S = 1e-3  # the pinned values below are quoted to 3 decimals
@@ -71,7 +69,7 @@ def dut1_and_leap_s(ts: Timescale, utc: tuple[int, int, int, int, int]) -> tuple
     # _leap_seconds() is private Skyfield API: acceptable only because Skyfield is pinned to
     # 1.55 (verify_time_data checks the version); re-check it when that pin moves.
     leap = float(t._leap_seconds())
-    return float((t.ut1 - t.tai) * S_PER_DAY + leap), leap
+    return float((t.ut1 - t.tai) * SECONDS_PER_DAY + leap), leap
 
 
 def verify_time_data(ts: Timescale) -> None:

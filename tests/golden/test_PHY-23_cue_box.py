@@ -12,13 +12,13 @@ from hypothesis import strategies as st
 
 from srs.domain.errors import InvariantError
 from srs.domain.orbit.cue import (
-    US_PER_DAY,
     CueModel,
     cue_half_angle_deg,
     cue_half_angle_for_age_deg,
     sigma_along_m,
     tle_age_us,
 )
+from srs.domain.time.units import US_PER_DAY
 
 pytestmark = pytest.mark.gate("PHY-23")
 
