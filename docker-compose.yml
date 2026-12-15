@@ -1,0 +1,264 @@
+# Sutra receiver scheduler: base stack (RULES R6). One base file plus small dev / prod overrides.
+# Ported in structure from DATS_Samay_Scheduler/docker-compose.yml (RULES R1.6).
+#   default services: db, redis, migrate (one-shot), api
+#   profile test: db-test (tmpfs MySQL for integration tests, port 57307)
+#   profile full: planner-beat, planner-worker, rtcore, hwsim, console. Placeholders until
+#                 P07 (Tier 1 on Celery), P08 (rtcore), P09 (hwsim) and P12 (console).
+# The app never migrates itself (R6.4). No container_name, no host networking (R6.5): every host
+# port binds 127.0.0.1 and comes from .env. Secrets are files under /run/secrets, never values.
+name: ${COMPOSE_PROJECT_NAME:-srs}
+
+x-common-env: &common-env
+  TZ: UTC
+  SRS_ENV: ${SRS_ENV:-dev}
+  SRS_LOG_LEVEL: ${SRS_LOG_LEVEL:-INFO}
+  SRS_DB_HOST: db
+  SRS_DB_PORT: "3306"
+  SRS_DB_NAME: ${SRS_DB_NAME:-srs}
+  SRS_REDIS_HOST: redis
+  SRS_REDIS_PORT: "6379"
+
+# One login per process role; each reads its password from its own secret file.
+x-api-env: &api-env
+  <<: *common-env
+  SRS_DB_USER: srs_api
+  SRS_DB_PASSWORD_FILE: /run/secrets/db_api_password
+  SRS_REDIS_PASSWORD_FILE: /run/secrets/redis_password
+
+x-migrate-env: &migrate-env
+  <<: *common-env
+  SRS_DB_USER: srs_migrate
+  SRS_DB_PASSWORD_FILE: /run/secrets/db_migrate_password
+
+x-planner-env: &planner-env
+  <<: *common-env
+  SRS_DB_USER: srs_planner
+  SRS_DB_PASSWORD_FILE: /run/secrets/db_planner_password
+  SRS_REDIS_PASSWORD_FILE: /run/secrets/redis_password
+
+x-rtcore-env: &rtcore-env
+  <<: *common-env
+  SRS_DB_USER: srs_rtcore
+  SRS_DB_PASSWORD_FILE: /run/secrets/db_rtcore_password
+  SRS_REDIS_PASSWORD_FILE: /run/secrets/redis_password
+
+x-service-image: &service-image
+  image: srs-api:${GIT_SHA:-dev}
+  build:
+    context: .
+    dockerfile: infra/docker/service.Dockerfile
+    args:
+      PACKAGE: srs
+      GIT_SHA: ${GIT_SHA:-unknown}
+      BUILD_TIME_UTC: ${BUILD_TIME_UTC:-unknown}
+
+# Read-only root, no capabilities, PID 1 reaper, capped JSON logs on stdout.
+x-hardened: &hardened
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  init: true
+  logging: &log-rotation
+    driver: json-file
+    options:
+      max-size: 50m
+      max-file: "5"
+
+# MySQL 8.4 LTS, pinned by tag and digest (the tag alone can move). utf8mb4 everywhere (ADR 0001);
+# the init script creates the application logins from the secret files (infra/mysql/init).
+x-mysql: &mysql
+  image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+  command:
+    - --character-set-server=utf8mb4
+    - --collation-server=utf8mb4_0900_ai_ci
+    - --default-time-zone=+00:00
+  environment: &mysql-env
+    MYSQL_DATABASE: ${SRS_DB_NAME:-srs}
+    MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+    SRS_INIT_API_PASSWORD_FILE: /run/secrets/db_api_password
+    SRS_INIT_PLANNER_PASSWORD_FILE: /run/secrets/db_planner_password
+    SRS_INIT_RTCORE_PASSWORD_FILE: /run/secrets/db_rtcore_password
+    SRS_INIT_MIGRATE_PASSWORD_FILE: /run/secrets/db_migrate_password
+    TZ: UTC
+  secrets:
+    - db_root_password
+    - db_api_password
+    - db_planner_password
+    - db_rtcore_password
+    - db_migrate_password
+  healthcheck:
+    # TCP (-h 127.0.0.1): the temporary init server listens on the socket only, so the check
+    # cannot pass before the real server is up and the init scripts have run.
+    test:
+      - CMD-SHELL
+      - MYSQL_PWD="$$(cat /run/secrets/db_root_password)" mysqladmin ping -h 127.0.0.1 -uroot --silent
+    interval: 5s
+    timeout: 3s
+    retries: 20
+    start_period: 30s
+  logging: *log-rotation
+
+# Placeholder for a service that is not built yet (profile full): runs the service image,
+# prints what is missing and exits 0, so the profile never breaks `docker compose up`.
+x-placeholder: &placeholder
+  <<: [*service-image, *hardened]
+  profiles: ["full"]
+  restart: "no"
+  healthcheck:
+    disable: true
+
+services:
+  db:
+    <<: *mysql
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-57306}:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./infra/mysql/init:/docker-entrypoint-initdb.d:ro
+
+  db-test:
+    <<: *mysql
+    # Integration-test database: same image and init, data on tmpfs, never the dev volume.
+    profiles: ["test"]
+    ports:
+      - "127.0.0.1:${DB_TEST_HOST_PORT:-57307}:3306"
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ./infra/mysql/init:/docker-entrypoint-initdb.d:ro
+
+  redis:
+    # Redis 7: Celery broker and result backend, wake-ups, locks (DEC-010). Pinned by digest.
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    restart: unless-stopped
+    user: redis
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$(cat /run/secrets/redis_password)" --appendonly yes
+    secrets:
+      - redis_password
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-57379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli ping | grep -q PONG
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *log-rotation
+
+  migrate:
+    <<: [*service-image, *hardened]
+    # Placeholder until T7 (P00 S3) adds Alembic: it proves the one-shot ordering and exits 0.
+    # T7 replaces it with ["alembic", "upgrade", "head"] run from /app.
+    command:
+      - python
+      - -c
+      - 'print("migrate: no migrations yet (Alembic arrives in P00 T7)")'
+    restart: "no"
+    environment: *migrate-env
+    secrets:
+      - db_migrate_password
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: [*service-image, *hardened]
+    command:
+      - uvicorn
+      - srs.main:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    restart: unless-stopped
+    environment: *api-env
+    secrets:
+      - db_api_password
+      - redis_password
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-28080}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=2)
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  planner-beat:
+    <<: *placeholder
+    # Tier 1 scheduler (Celery beat), built in P07.
+    command: ["python", "-c", "print('planner-beat: built in P07')"]
+    environment: *planner-env
+
+  planner-worker:
+    <<: *placeholder
+    # Tier 1 worker (Celery), built in P07; writes as srs_planner.
+    command: ["python", "-c", "print('planner-worker: built in P07')"]
+    environment: *planner-env
+
+  rtcore:
+    <<: *placeholder
+    # Tier 2, gateway and tracker as a plain asyncio process, never a Celery task (DEC-010), P08.
+    command: ["python", "-c", "print('rtcore: built in P08')"]
+    environment: *rtcore-env
+
+  hwsim:
+    <<: *placeholder
+    # The hardware simulator (ICD v3 over UDP), P09. Never part of production.
+    command: ["python", "-c", "print('hwsim: built in P09')"]
+    environment:
+      TZ: UTC
+
+  console:
+    <<: *placeholder
+    # The Next.js operator console, P12; it gets its own image then.
+    command: ["python", "-c", "print('console: built in P12')"]
+    environment:
+      TZ: UTC
+
+secrets:
+  db_root_password:
+    file: ${DB_ROOT_PASSWORD_FILE:-./secrets/db_root_password}
+  db_api_password:
+    file: ${DB_API_PASSWORD_FILE:-./secrets/db_api_password}
+  db_planner_password:
+    file: ${DB_PLANNER_PASSWORD_FILE:-./secrets/db_planner_password}
+  db_rtcore_password:
+    file: ${DB_RTCORE_PASSWORD_FILE:-./secrets/db_rtcore_password}
+  db_migrate_password:
+    file: ${DB_MIGRATE_PASSWORD_FILE:-./secrets/db_migrate_password}
+  redis_password:
+    file: ${REDIS_PASSWORD_FILE:-./secrets/redis_password}
+
+volumes:
+  db_data:
+    # Per-project name: a clean-clone gate run (different COMPOSE_PROJECT_NAME) gets its own
+    # empty volume and can never mount the dev data.
+    name: ${COMPOSE_PROJECT_NAME:-srs}_db_data
+  redis_data:
+    name: ${COMPOSE_PROJECT_NAME:-srs}_redis_data
