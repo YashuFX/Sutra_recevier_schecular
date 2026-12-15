@@ -170,6 +170,17 @@ def dwell_us(waveform_id: int, n_pulses: int, table: WaveformTable) -> int:
     return n_pulses * waveform_of(waveform_id, table).pri_us
 
 
+def look_waveform(
+    range_start_m: float, range_end_m: float, n_pulses: int, table: WaveformTable
+) -> tuple[int, int]:
+    """(`waveform_id`, `dwell_us`) of a look from the ranges at its start and end.
+
+    The one entry point a look builder (P05 / P07) and Tier 1's task charge both call (D6).
+    """
+    waveform_id = select_waveform(selection_range_m(range_start_m, range_end_m, table), table)
+    return waveform_id, dwell_us(waveform_id, n_pulses, table)
+
+
 def largest_dwell_us(n_pulses: int, table: WaveformTable) -> int:
     """The dwell of the top class: the value the DEC-026 rule-7 start-up check compares."""
     return dwell_us(table.classes[-1].waveform_id, n_pulses, table)

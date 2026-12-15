@@ -11,10 +11,12 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 from tests.fixtures.passes import SUTRA_RADAR
+from tests.fixtures.waveforms import DEFAULT_TABLE
 from tests.golden.tier1_fixture import GT_CONFIG, task_of
 
 from srs.core.settings import DEFAULT_MYSQL_PORT, DEFAULT_REDIS_PORT, Settings
 from srs.domain.errors import InvariantError
+from srs.domain.orbit.errors import WaveformTableInvalid
 from srs.domain.tier1.capacity import admit_in_order
 from srs.domain.tier1.config import Priority, Weights
 from srs.domain.tier1.errors import ConfigInvalid
@@ -261,3 +263,39 @@ def test_the_candidate_policy_defaults_and_overrides(monkeypatch: pytest.MonkeyP
         {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_TIER1_CANDIDATE_PRIORITY": "HIGH"},
     )
     assert Settings().candidate_policy().priority is Priority.HIGH
+
+
+def test_the_default_waveform_table_is_the_test_fixture_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    table = Settings().waveform_table()
+    assert table == DEFAULT_TABLE
+    assert Settings().candidate_policy().waveforms == table
+
+
+def test_waveform_settings_override_and_a_short_top_class_is_a_config_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = {**REQUIRED, "SRS_DB_PASSWORD": "pw"}
+    _env(
+        monkeypatch,
+        {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,2020", "SRS_WAVEFORM_PULSE_WIDTH_US": "100"},
+    )
+    table = Settings().waveform_table()
+    assert [entry.waveform_id for entry in table.classes] == [1, 2]
+    assert table.classes[0].pri_us == 6_672 + 100
+    _env(monkeypatch, {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,2000"})
+    with pytest.raises(WaveformTableInvalid, match="top class"):  # 2000 < 2000 + the 20 km gate
+        Settings().waveform_table()
+    _env(monkeypatch, {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,abc"})
+    with pytest.raises(WaveformTableInvalid, match="comma"):
+        Settings().waveform_table()
+    _env(monkeypatch, {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,500"})
+    with pytest.raises(WaveformTableInvalid, match="rising"):
+        Settings().waveform_table()
+    _env(
+        monkeypatch,
+        {**base, "SRS_FENCE_RANGE_MAX_KM": "none", "SRS_WAVEFORM_CLASS_LIMITS_KM": "500"},
+    )
+    assert Settings().waveform_table().r_max_m == 500_000.0  # no fence limit: nothing to hold

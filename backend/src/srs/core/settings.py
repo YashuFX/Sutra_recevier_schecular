@@ -19,7 +19,9 @@ from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from srs.domain.orbit.cue import CueModel
+from srs.domain.orbit.errors import WaveformTableInvalid
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
+from srs.domain.orbit.waveform import WaveformTable, table_from_limits
 from srs.domain.tier1.candidates import CandidatePolicy
 from srs.domain.tier1.capacity import Budget, cap_from_decimal
 from srs.domain.tier1.config import Priority, PriorityValues, Tier1Config, Weights
@@ -80,6 +82,16 @@ DEFAULT_RX_BEAMS_PER_OBJECT = 7
 DEFAULT_TX_OCCUPANCY_CAP = 0.70
 DEFAULT_CANDIDATE_REVISIT_S = 1  # ASSUMPTION: the revisit of the T1-04 scenario
 DEFAULT_CANDIDATE_N_PULSES = 10  # DEC-023 (10 pulses per dwell)
+# Waveform table (P04 D1 / D6, DEC-023). ASSUMPTION (Q-board, open): 250 km range classes up to the
+# 2000 km fence edge plus a top class at fence edge + gate half-length; tau and t_recovery 0 until
+# the board gives them (then PRI = ceil(2 R_max / c), the DEC-023 figure); duty limit 0.10 is a
+# placeholder. The gate half-length 20 km is the ICD-02 gate (845000-885000 m around 865 km).
+DEFAULT_WAVEFORM_CLASS_LIMITS_KM = "250,500,750,1000,1250,1500,1750,2000,2020"
+DEFAULT_WAVEFORM_GATE_HALF_LENGTH_KM = 20.0
+DEFAULT_WAVEFORM_PULSE_WIDTH_US = 0
+DEFAULT_WAVEFORM_RECOVERY_US = 0
+DEFAULT_WAVEFORM_MAX_DUTY = 0.10
+M_PER_KM = 1000.0
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
 
@@ -136,6 +148,12 @@ class Settings(BaseSettings):
     tier1_candidate_priority: Priority = Priority.NORMAL
     tier1_candidate_revisit_s: int = DEFAULT_CANDIDATE_REVISIT_S
     tier1_candidate_n_pulses: int = DEFAULT_CANDIDATE_N_PULSES
+
+    waveform_class_limits_km: str = DEFAULT_WAVEFORM_CLASS_LIMITS_KM
+    waveform_gate_half_length_km: float = DEFAULT_WAVEFORM_GATE_HALF_LENGTH_KM
+    waveform_pulse_width_us: int = DEFAULT_WAVEFORM_PULSE_WIDTH_US
+    waveform_recovery_us: int = DEFAULT_WAVEFORM_RECOVERY_US
+    waveform_max_duty: float = DEFAULT_WAVEFORM_MAX_DUTY
 
     redis_host: str = "localhost"
     redis_port: int = DEFAULT_REDIS_PORT
@@ -214,13 +232,41 @@ class Settings(BaseSettings):
             ),
         )
 
+    def waveform_table(self) -> WaveformTable:
+        """The configured waveform classes (P04 D1), validated; one table for both tiers (D6).
+
+        Start-up check (N-B2): the top class must hold the fence range limit plus the gate
+        half-length, or a pass at the fence edge would have no waveform.
+        """
+        try:
+            limits_km = [float(text) for text in self.waveform_class_limits_km.split(",")]
+        except ValueError as error:
+            raise WaveformTableInvalid(
+                "class_limits_km", "must be comma-separated numbers"
+            ) from error
+        gate_m = self.waveform_gate_half_length_km * M_PER_KM
+        table = table_from_limits(
+            [km * M_PER_KM for km in limits_km],
+            gate_m,
+            self.waveform_pulse_width_us,
+            self.waveform_recovery_us,
+            self.waveform_max_duty,
+        )
+        fence_km = self.fence_range_max_km
+        if fence_km is not None and table.r_max_m < fence_km * M_PER_KM + gate_m:
+            raise WaveformTableInvalid(
+                "class_limits_km", "the top class must hold the fence range limit plus the gate"
+            )
+        return table
+
     def candidate_policy(self) -> CandidatePolicy:
         """What a pass task takes from the operator: priority, revisit and pulses; the dwell is
-        sized at R_max of each pass (DEC-023, N6) because no waveform table exists before P04."""
+        sized at R_max of each pass from the waveform table (DEC-023, N6, P04 D6)."""
         return CandidatePolicy(
             priority=self.tier1_candidate_priority,
             revisit_us=self.tier1_candidate_revisit_s * US_PER_SECOND,
             n_pulses=self.tier1_candidate_n_pulses,
+            waveforms=self.waveform_table(),
         )
 
     def _mysql_url(self, scheme: str) -> str:
