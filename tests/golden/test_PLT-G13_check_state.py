@@ -117,6 +117,15 @@ def test_a_phase_file_that_does_not_exist_fails(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "step", ["PLAN", "BUILD", "REVIEW", "FIX", "GATE", "ARCH", "PHASE-CHECK", "BLOCKED", "DONE"]
+)
+def test_every_protocol_step_is_accepted(tmp_path: Path, step: str) -> None:
+    text = VALID.format(sha=head_sha()).replace("step: BUILD", f"step: {step}")
+    result = run_check(write_plan(tmp_path, text))
+    assert result.returncode == EXIT_OK, result.stdout
+
+
+@pytest.mark.parametrize(
     ("old", "new", "message"),
     [
         ("step: BUILD", "step: DANCE", "step must be one of"),

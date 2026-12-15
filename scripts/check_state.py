@@ -32,7 +32,10 @@ FRONT_MATTER_FENCE = "---"
 QUOTES = "\"'"
 MIN_QUOTED_LEN = 2  # an opening and a closing quote
 
-STEPS = frozenset({"PLAN", "BUILD", "REVIEW", "FIX", "GATE", "ARCH", "BLOCKED", "DONE"})
+# PROTOCOL section 3; PHASE-CHECK follows ARCH (section 6a), DONE ends the loop.
+STEPS = frozenset(
+    {"PLAN", "BUILD", "REVIEW", "FIX", "GATE", "ARCH", "PHASE-CHECK", "BLOCKED", "DONE"}
+)
 # PROTOCOL section 1; "User" is the escalation target (PROTOCOL section 7).
 # Designer and Design reviewer exist for P12 only.
 ROLES = frozenset(
