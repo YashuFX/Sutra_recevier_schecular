@@ -48,8 +48,10 @@ DEFAULT_FENCE_RANGE_MIN_KM = 0.0
 DEFAULT_FENCE_RANGE_MAX_KM = 2000.0
 DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
 # Cue box (P02 T4, PHY-23). ASSUMPTION: no golden fixes k or the error growth. k = 3 is the
-# 3-sigma box of GT PHY-23; the epoch error and the growth per day are first-order kilometre-class
-# SGP4 along-track figures (Vallado and Cefola 2012 AAS 12-202; Flohrer et al. 2008).
+# 3-sigma box of GT PHY-23; 1 km at epoch plus 1 km/day is an order-of-magnitude along-track figure
+# for a linear model valid for about 500-900 km altitude (Physics sign-off P02 F-03: age-squared
+# term and calibration later). The literature it was recalled from (Vallado and Cefola, AAS 12-202,
+# 2012; Flohrer et al., AMOS 2008) is UNVERIFIED (from memory; not looked up).
 DEFAULT_CUE_K = 3.0
 DEFAULT_CUE_SIGMA_EPOCH_M = 1000.0
 DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY = 1000.0
