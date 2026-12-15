@@ -96,7 +96,9 @@ name = A4 only adapters.orbit imports Skyfield or sgp4
 type = forbidden
 # Inverted: every module of every package is checked, and only adapters.orbit is let off, so
 # a new adapters subpackage or top-level module cannot import Skyfield by omission.
-# Alerting is off until P02 adds the first real import in adapters.orbit.
+# Alerting is on since P02 S1 (adapters.orbit.sgp4_teme imports sgp4): an ignore line that no
+# import uses any more fails the contract. The `-> skyfield` line is added together with the first
+# Skyfield import (P02 S2, the Skyfield propagator); until then Skyfield is refused everywhere.
 source_modules =
     srs
     srs_contracts
@@ -105,9 +107,8 @@ forbidden_modules =
     skyfield
     sgp4
 ignore_imports =
-    srs.adapters.orbit.** -> skyfield
     srs.adapters.orbit.** -> sgp4
-unmatched_ignore_imports_alerting = none
+unmatched_ignore_imports_alerting = error
 
 [importlinter:contract:a4-hw-adapter-protected]
 name = A4 only the rtcore composition root imports adapters.hw (Tier 1 never talks to hardware)
