@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from srs.domain.orbit.cue import CueModel
@@ -59,9 +59,7 @@ NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 class Settings(BaseSettings):
     """All configuration of the backend processes, validated once at start-up."""
 
-    model_config = SettingsConfigDict(
-        env_prefix="SRS_", extra="ignore", frozen=True, env_parse_none_str=NONE_TEXT
-    )
+    model_config = SettingsConfigDict(env_prefix="SRS_", extra="ignore", frozen=True)
 
     env: Literal["dev", "test", "prod"] = "dev"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -99,6 +97,15 @@ class Settings(BaseSettings):
     redis_db: int = 0
     redis_password: SecretStr | None = None
     redis_password_file: Path | None = None
+
+    @field_validator("fence_range_max_km", mode="before")
+    @classmethod
+    def _none_text_is_no_limit(cls, value: Any) -> Any:
+        """`none` means no upper range limit for this field only (P02-R1-F01): a model-wide
+        none-string would also turn a password spelled `none` into `None`."""
+        if isinstance(value, str) and value.strip().lower() == NONE_TEXT:
+            return None
+        return value
 
     @model_validator(mode="before")
     @classmethod

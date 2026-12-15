@@ -170,3 +170,23 @@ def test_the_cue_model_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -
     _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_CUE_K": "0"})
     with pytest.raises(InvariantError):
         Settings().cue_model()
+
+
+def test_the_text_none_is_a_valid_value_of_any_other_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P02-R1-F01: only the fence range limit reads `none` as 'no limit'; a password of `none`
+    stays the text `none`."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "none", "SRS_REDIS_PASSWORD": "None"})
+    settings = Settings()
+    assert settings.db_password.get_secret_value() == "none"
+    assert settings.redis_password is not None
+    assert settings.redis_password.get_secret_value() == "None"
+
+
+@pytest.mark.parametrize("text", ["none", "None", "NONE"])
+def test_the_fence_range_limit_reads_none_as_no_limit(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_FENCE_RANGE_MAX_KM": text})
+    assert Settings().fence_range_max_km is None
