@@ -66,7 +66,7 @@ warn_unreachable = true
 explicit_package_bases = true
 mypy_path = ["contracts/src", "backend/src", "hwsim/src"]
 # Package test dirs (contracts/tests, backend/tests, hwsim/tests) are added when they get files.
-files = ["contracts/src", "backend/src", "hwsim/src", "tests", "scripts"]
+files = ["contracts/src", "backend/src", "backend/migrations", "hwsim/src", "tests", "scripts"]
 plugins = ["pydantic.mypy"]                           # pydantic is a dependency since P00 S2
 
 [tool.pydantic-mypy]
