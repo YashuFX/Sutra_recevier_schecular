@@ -67,3 +67,23 @@ def t2_01_demands(names: list[str] | None = None) -> list[LookDemand]:
     ]
     wanted = T2_01_NAMES if names is None else names
     return [d for name, d in zip(T2_01_NAMES, table, strict=True) if name in wanted]
+
+
+def t2_07_hashes() -> list[str]:
+    """T2-07: the sha256 of the `FramePack` of the T2-01 inputs in three shuffled orders.
+
+    The shuffles come from seeded `random.Random` instances, so every process builds the same
+    three orders; `PYTHONHASHSEED` must not change the hashes (set iteration, dict order).
+    """
+    import random
+
+    from srs.domain.tier2.canonical import pack_sha256
+    from srs.domain.tier2.pack import pack_frame
+
+    demands = t2_01_demands()
+    hashes = []
+    for seed in (1, 2, 3):
+        shuffled = list(demands)
+        random.Random(seed).shuffle(shuffled)  # noqa: S311 -- seeded shuffle, not security
+        hashes.append(pack_sha256(pack_frame(FRAME_K, shuffled, 0, GT_T2_CONFIG)))
+    return hashes
