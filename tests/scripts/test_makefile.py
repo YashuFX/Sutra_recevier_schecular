@@ -87,7 +87,7 @@ def test_gate_runs_quick_then_coverage_with_db_test_then_hadolint_then_the_stack
     order = [
         plan.index('pytest -m "not integration and not system" --no-cov'),
         plan.index("--profile test up --detach --wait"),
-        plan.index("pytest --cov -q"),
+        plan.index('pytest -m "not system" --cov -q'),
         plan.index("check_coverage_floors.py"),
         plan.index("hadolint"),
         plan.index("compose up --detach --wait"),
@@ -130,6 +130,8 @@ def test_clean_clone_gate_target_runs_the_script() -> None:
         "test",
         "gate-quick",
         "gate",
+        "gate-system",
+        "gate-all",
         "clean-clone-gate",
     ],
 )
@@ -142,3 +144,18 @@ def test_bootstrap_installs_the_hooks_and_creates_missing_secrets() -> None:
     assert "uv sync --frozen" in plan
     assert "pre-commit install" in plan
     assert "scripts/gen_dev_secrets.sh" in plan
+
+
+def test_gate_runs_every_non_system_test_and_the_loop_checks() -> None:
+    plan = make("-n", "gate")
+    assert 'pytest -m "not system" --cov' in plan
+    assert "scripts/check_state.py" in plan
+    assert "scripts/check_ports.sh" in plan
+    assert "-m system" not in plan  # the clean-clone gate runs `make gate`: no recursion
+
+
+def test_gate_system_runs_only_the_system_tests_and_gate_all_both() -> None:
+    assert "pytest -m system" in make("-n", "gate-system")
+    plan = make("-n", "gate-all")
+    assert 'pytest -m "not system" --cov' in plan
+    assert "pytest -m system" in plan

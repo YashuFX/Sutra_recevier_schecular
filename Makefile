@@ -2,11 +2,14 @@
 # Ported from DATS_Samay_Scheduler/Makefile (RULES R1.6), renamed for srs and moved to MySQL.
 #
 #   gate-quick   static checks + unit and golden tests (< 2 min): run before each commit
-#   gate         gate-quick + every test incl. the db-test integration tests with coverage floors
-#                (DEC-011) + hadolint + the running stack's health (needs Docker)
+#   gate         gate-quick + every test except `system` (the db-test and running-stack integration
+#                tests) with coverage floors (DEC-011) + hadolint + the stack's health (needs Docker)
+#   gate-system  the `system` tests: PLT-G01 cold build and PLT-G14 clean-clone gate (minutes)
+#   gate-all     gate + gate-system: what the Reviewer runs
 #
 # Test split (pyproject markers): `integration` tests need the real MySQL `db-test` (make
-# test-up); `system` tests start a whole stack. gate-quick runs neither.
+# test-up) or the running srs stack; `system` tests build images or start a whole private
+# stack. gate-quick runs neither. The clean-clone gate runs `make gate`, never gate-system.
 # Every target runs from the repository root: lint-imports needs it (FND-013).
 
 SHELL := /bin/bash
@@ -41,7 +44,8 @@ SYS_ENV := COMPOSE_PROJECT_NAME=$(SYS_PROJECT) DB_HOST_PORT=58306 DB_TEST_HOST_P
 HADOLINT_IMAGE := hadolint/hadolint:v2.12.0@sha256:30a8fd2e785ab6176eed53f74769e04f125afb2f74a6c52aef7d463583b6d45e
 
 .PHONY: help bootstrap up down logs test-up test openapi openapi-check lint \
-        gate-quick gate gate-static gate-coverage gate-hadolint gate-stack clean-clone-gate \
+        gate-quick gate gate-static gate-coverage gate-hadolint gate-stack gate-system gate-all \
+        clean-clone-gate \
         sys-up sys-down clean print-build-args
 
 help: ## list the targets
@@ -83,13 +87,15 @@ lint: ## ruff, format check, mypy, import-linter
 gate-static: lint openapi-check ## everything that needs no tests
 	$(UV_RUN) python -I scripts/check_code_rules.py
 	$(UV_RUN) python -I scripts/check_golden_index.py
+	$(UV_RUN) python -I scripts/check_state.py
+	scripts/check_ports.sh
 	uv lock --check
 
 gate-quick: gate-static ## static checks + unit and golden tests, no database (< 2 min)
 	$(UV_RUN) pytest -m "not integration and not system" --no-cov -q
 
-gate-coverage: test-up ## every test incl. integration on db-test; floors of DEC-011 (PLT-G04)
-	$(UV_RUN) pytest --cov -q --cov-report=term --cov-report=json:coverage.json
+gate-coverage: test-up ## every test except `system`, incl. integration; floors of DEC-011 (PLT-G04)
+	$(UV_RUN) pytest -m "not system" --cov -q --cov-report=term --cov-report=json:coverage.json
 	$(UV_RUN) python -I scripts/check_coverage_floors.py coverage.json
 
 gate-hadolint: ## PLT-G01 / PLT-G08: the service Dockerfile has no hadolint finding
@@ -101,8 +107,13 @@ gate-stack: up ## PLT-G05 / PLT-G07: the stack is healthy, /health/live version 
 gate: gate-quick gate-coverage gate-hadolint gate-stack ## the full local gate (needs Docker)
 	@echo "gate: all steps passed for $(GIT_SHA)"
 
-clean-clone-gate: ## fresh clone of HEAD -> bootstrap -> gate in a private compose project (T10, P00 S4)
-	@if [ ! -x scripts/clean_clone_gate.sh ]; then echo "scripts/clean_clone_gate.sh is not built yet (P00 T10, slice S4)" >&2; exit 1; fi
+gate-system: ## the `system` tests: PLT-G01 cold build (<= 6 min) and PLT-G14 clean-clone gate
+	$(UV_RUN) pytest -m system --no-cov -s -q
+
+gate-all: gate gate-system ## gate + gate-system (the Reviewer's command)
+	@echo "gate-all: all steps passed for $(GIT_SHA)"
+
+clean-clone-gate: ## fresh clone of HEAD -> bootstrap -> make gate in project srs_gate_<sha> (PLT-G14)
 	scripts/clean_clone_gate.sh
 
 sys-up: ## start the system-test stack: project srs_sys, ports 58306 / 58307 / 58379 / 29080
