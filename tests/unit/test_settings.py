@@ -182,6 +182,29 @@ def test_the_cue_model_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -
         Settings().cue_model()
 
 
+def test_the_cue_model_has_the_age_squared_term_off_and_a_three_day_backstop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P04 D3: sigma2 defaults to 0 (PHY-23 unchanged), the stale backstop to 3 days; both are
+    overridable and a bad value is refused when the domain value is built."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    model = Settings().cue_model()
+    assert model.sigma_accel_m_per_day2 == 0.0
+    assert model.stale_age_us == 3 * 86_400 * 1_000_000
+    over = {**REQUIRED, "SRS_DB_PASSWORD": "pw"}
+    _env(
+        monkeypatch, {**over, "SRS_CUE_SIGMA_ACCEL_M_PER_DAY2": "50", "SRS_CUE_STALE_AGE_S": "7200"}
+    )
+    tuned = Settings().cue_model()
+    assert (tuned.sigma_accel_m_per_day2, tuned.stale_age_us) == (50.0, 7_200_000_000)
+    _env(monkeypatch, {**over, "SRS_CUE_SIGMA_ACCEL_M_PER_DAY2": "-1"})
+    with pytest.raises(InvariantError):
+        Settings().cue_model()
+    _env(monkeypatch, {**over, "SRS_CUE_STALE_AGE_S": "0"})
+    with pytest.raises(InvariantError):
+        Settings().cue_model()
+
+
 def test_the_text_none_is_a_valid_value_of_any_other_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

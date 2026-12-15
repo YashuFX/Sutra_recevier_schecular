@@ -27,7 +27,7 @@ from srs.domain.tier1.candidates import CandidatePolicy
 from srs.domain.tier1.capacity import Budget, cap_from_decimal
 from srs.domain.tier1.config import Priority, PriorityValues, Tier1Config, Weights
 from srs.domain.tier2.config import Tier2Config, check_placeable
-from srs.domain.time.units import US_PER_SECOND
+from srs.domain.time.units import SECONDS_PER_DAY, US_PER_SECOND
 
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
 DEFAULT_REDIS_PORT = 6379  # the in-network port of the redis container
@@ -63,6 +63,11 @@ DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
 DEFAULT_CUE_K = 3.0
 DEFAULT_CUE_SIGMA_EPOCH_M = 1000.0
 DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY = 1000.0
+# P04 D3. The age-squared (drag) term is 0 until residuals calibrate it (P10): PHY-23 unchanged.
+# The stale-TLE backstop is an ASSUMPTION (Physics: "e.g. 3 days for perigee < 500 km"); the
+# DEGRADED rule itself is geometric (P-N6, `cue.evaluate_cue`).
+DEFAULT_CUE_SIGMA_ACCEL_M_PER_DAY2 = 0.0
+DEFAULT_CUE_STALE_AGE_S = 3 * SECONDS_PER_DAY
 # Beamwidth (DEC-024, P04 D5): 1, 3 or 5 degrees, default 3; the TX beamwidth defaults to it.
 DEFAULT_BEAMWIDTH_DEG = 3.0
 # Tier 1 (P03). Weights: proposed architecture section 2 and GT T1-01 (w_m 0.15, w_r 0.10; NOT
@@ -144,6 +149,8 @@ class Settings(BaseSettings):
     cue_k: float = DEFAULT_CUE_K
     cue_sigma_epoch_m: float = DEFAULT_CUE_SIGMA_EPOCH_M
     cue_sigma_growth_m_per_day: float = DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY
+    cue_sigma_accel_m_per_day2: float = DEFAULT_CUE_SIGMA_ACCEL_M_PER_DAY2
+    cue_stale_age_s: int = DEFAULT_CUE_STALE_AGE_S
 
     beamwidth_deg: float = DEFAULT_BEAMWIDTH_DEG
     tx_beamwidth_deg: float | None = None  # None: the same as beamwidth_deg (Physics P-N5)
@@ -232,7 +239,13 @@ class Settings(BaseSettings):
 
     def cue_model(self) -> CueModel:
         """The configured cue box growth model as a domain value."""
-        return CueModel(self.cue_k, self.cue_sigma_epoch_m, self.cue_sigma_growth_m_per_day)
+        return CueModel(
+            self.cue_k,
+            self.cue_sigma_epoch_m,
+            self.cue_sigma_growth_m_per_day,
+            self.cue_sigma_accel_m_per_day2,
+            self.cue_stale_age_s * US_PER_SECOND,
+        )
 
     def beam_config(self) -> BeamConfig:
         """The configured beamwidths as a validated domain value (DEC-024: {1, 3, 5} degrees)."""
