@@ -39,3 +39,24 @@ def task_of(
 ) -> Tier1Task:
     """One candidate; equal scores and a due-now need unless the scenario says otherwise."""
     return Tier1Task(task_id, score, need_us, need_us + length_us, dwell_us, revisit_us)
+
+
+def t1_06_hashes() -> list[str]:
+    """T1-06: the sha256 of the `Tier1Result` of the T1-03 inputs in three shuffled orders.
+
+    The shuffles come from seeded `random.Random` instances, so every process builds the same
+    three orders; `PYTHONHASHSEED` must not change the hashes (set iteration, dict order).
+    """
+    # Local imports keep the module import light for the tests that need only the config.
+    import random
+
+    from srs.domain.tier1.cycle import CycleInput, plan_cycle
+    from srs.domain.tier1.result import result_sha256
+
+    tasks = [task_of(task_id, 2_000, 100_000) for task_id in range(1, 22)]
+    hashes = []
+    for seed in (1, 2, 3):
+        shuffled = list(tasks)
+        random.Random(seed).shuffle(shuffled)  # noqa: S311 -- seeded shuffle, not security
+        hashes.append(result_sha256(plan_cycle(CycleInput(GT_CONFIG, tuple(shuffled)), NOW_US)))
+    return hashes

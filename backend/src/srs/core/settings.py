@@ -20,6 +20,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
+from srs.domain.tier1.candidates import CandidatePolicy
+from srs.domain.tier1.capacity import Budget, cap_from_decimal
+from srs.domain.tier1.config import Priority, PriorityValues, Tier1Config, Weights
+from srs.domain.time.units import US_PER_SECOND
 
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
 DEFAULT_REDIS_PORT = 6379  # the in-network port of the redis container
@@ -55,6 +59,27 @@ DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
 DEFAULT_CUE_K = 3.0
 DEFAULT_CUE_SIGMA_EPOCH_M = 1000.0
 DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY = 1000.0
+# Tier 1 (P03). Weights: proposed architecture section 2 and GT T1-01 (w_m 0.15, w_r 0.10; NOT
+# Sutra's mapping, FND-010). Budgets: GT_CORE Tier 1 header / ARCHITECTURE section 8 (user: do not
+# judge whether 140 is enough). Priority values, default mission importance and the 600 s horizon:
+# Sutra scheduler_config.py / mission.py. Lead 60 s: GT_CORE. max_pass_s 1200 and the candidate
+# policy below are ASSUMPTIONs (phase file P03; DEC-023 for the 10 pulses).
+DEFAULT_TIER1_W_P = 0.40
+DEFAULT_TIER1_W_T = 0.35
+DEFAULT_TIER1_W_M = 0.15
+DEFAULT_TIER1_W_R = 0.10
+DEFAULT_PRIORITY_LOW = 0.0
+DEFAULT_PRIORITY_NORMAL = 0.5
+DEFAULT_PRIORITY_HIGH = 1.0
+DEFAULT_MISSION_IMPORTANCE = 0.5
+DEFAULT_TIER1_HORIZON_S = 600
+DEFAULT_TIER1_ADMIT_LEAD_S = 60
+DEFAULT_TIER1_MAX_PASS_S = 1200
+DEFAULT_RX_BEAMS_TOTAL = 140
+DEFAULT_RX_BEAMS_PER_OBJECT = 7
+DEFAULT_TX_OCCUPANCY_CAP = 0.70
+DEFAULT_CANDIDATE_REVISIT_S = 1  # ASSUMPTION: the revisit of the T1-04 scenario
+DEFAULT_CANDIDATE_N_PULSES = 10  # DEC-023 (10 pulses per dwell)
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
 
@@ -93,6 +118,24 @@ class Settings(BaseSettings):
     cue_k: float = DEFAULT_CUE_K
     cue_sigma_epoch_m: float = DEFAULT_CUE_SIGMA_EPOCH_M
     cue_sigma_growth_m_per_day: float = DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY
+
+    tier1_w_p: float = DEFAULT_TIER1_W_P
+    tier1_w_t: float = DEFAULT_TIER1_W_T
+    tier1_w_m: float = DEFAULT_TIER1_W_M
+    tier1_w_r: float = DEFAULT_TIER1_W_R
+    tier1_priority_low: float = DEFAULT_PRIORITY_LOW
+    tier1_priority_normal: float = DEFAULT_PRIORITY_NORMAL
+    tier1_priority_high: float = DEFAULT_PRIORITY_HIGH
+    tier1_default_mission_importance: float = DEFAULT_MISSION_IMPORTANCE
+    tier1_horizon_s: int = DEFAULT_TIER1_HORIZON_S
+    tier1_admit_lead_s: int = DEFAULT_TIER1_ADMIT_LEAD_S
+    tier1_max_pass_s: int = DEFAULT_TIER1_MAX_PASS_S
+    tier1_rx_beams_total: int = DEFAULT_RX_BEAMS_TOTAL
+    tier1_rx_beams_per_object: int = DEFAULT_RX_BEAMS_PER_OBJECT
+    tier1_tx_occupancy_cap: float = DEFAULT_TX_OCCUPANCY_CAP
+    tier1_candidate_priority: Priority = Priority.NORMAL
+    tier1_candidate_revisit_s: int = DEFAULT_CANDIDATE_REVISIT_S
+    tier1_candidate_n_pulses: int = DEFAULT_CANDIDATE_N_PULSES
 
     redis_host: str = "localhost"
     redis_port: int = DEFAULT_REDIS_PORT
@@ -148,6 +191,37 @@ class Settings(BaseSettings):
     def cue_model(self) -> CueModel:
         """The configured cue box growth model as a domain value."""
         return CueModel(self.cue_k, self.cue_sigma_epoch_m, self.cue_sigma_growth_m_per_day)
+
+    def tier1_config(self) -> Tier1Config:
+        """The configured Tier 1 weights, budgets and timing as a validated domain value.
+
+        The cap is built from its decimal text, never from the float itself (N1): 0.70 is 7/10,
+        not 0.6999999999999999556.
+        """
+        return Tier1Config(
+            weights=Weights(self.tier1_w_p, self.tier1_w_t, self.tier1_w_m, self.tier1_w_r),
+            priority_values=PriorityValues(
+                self.tier1_priority_low, self.tier1_priority_normal, self.tier1_priority_high
+            ),
+            default_mission_importance=self.tier1_default_mission_importance,
+            horizon_s=self.tier1_horizon_s,
+            admit_lead_s=self.tier1_admit_lead_s,
+            max_pass_s=self.tier1_max_pass_s,
+            budget=Budget(
+                rx_beams_total=self.tier1_rx_beams_total,
+                rx_beams_per_object=self.tier1_rx_beams_per_object,
+                tx_occupancy_cap=cap_from_decimal(self.tier1_tx_occupancy_cap),
+            ),
+        )
+
+    def candidate_policy(self) -> CandidatePolicy:
+        """What a pass task takes from the operator: priority, revisit and pulses; the dwell is
+        sized at R_max of each pass (DEC-023, N6) because no waveform table exists before P04."""
+        return CandidatePolicy(
+            priority=self.tier1_candidate_priority,
+            revisit_us=self.tier1_candidate_revisit_s * US_PER_SECOND,
+            n_pulses=self.tier1_candidate_n_pulses,
+        )
 
     def _mysql_url(self, scheme: str) -> str:
         user = quote(self.db_user, safe="")

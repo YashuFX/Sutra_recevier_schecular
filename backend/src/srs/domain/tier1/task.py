@@ -20,6 +20,7 @@ class WaitReason(Enum):
 
     BEAM_LIMIT = "BEAM_LIMIT"
     TX_BUDGET = "TX_BUDGET"
+    NOT_DUE = "NOT_DUE"  # in the horizon but its need is further away than the admit lead (T1-05)
 
 
 @dataclass(frozen=True, slots=True)
