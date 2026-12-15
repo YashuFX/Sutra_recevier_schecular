@@ -50,8 +50,10 @@ RUN groupadd --gid 10001 srs \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin srs
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
-# T7 (P00 S3) adds alembic.ini and migrations/ here: the one-shot `migrate` service runs
-# `alembic upgrade head` from /app, and /health/ready reads the script directory for the head.
+# The one-shot `migrate` service runs `alembic upgrade head` from /app, and /health/ready reads
+# the same script directory for the code head (settings.alembic_ini = ./alembic.ini).
+COPY backend/alembic.ini alembic.ini
+COPY backend/migrations migrations
 USER 10001:10001
 # Python's urllib: the slim base has no curl. Services without HTTP override this in compose.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \

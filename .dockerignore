@@ -9,6 +9,8 @@
 !contracts/src
 !backend/pyproject.toml
 !backend/src
+!backend/alembic.ini
+!backend/migrations
 !hwsim/pyproject.toml
 !hwsim/src
 **/__pycache__

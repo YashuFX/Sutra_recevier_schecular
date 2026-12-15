@@ -158,12 +158,9 @@ services:
 
   migrate:
     <<: [*service-image, *hardened]
-    # Placeholder until T7 (P00 S3) adds Alembic: it proves the one-shot ordering and exits 0.
-    # T7 replaces it with ["alembic", "upgrade", "head"] run from /app.
-    command:
-      - python
-      - -c
-      - 'print("migrate: no migrations yet (Alembic arrives in P00 T7)")'
+    # The one-shot schema job (RULES R6.4): runs as srs_migrate, the only login that may change
+    # the schema, from /app where alembic.ini and migrations/ are copied. The api waits for it.
+    command: ["alembic", "upgrade", "head"]
     restart: "no"
     environment: *migrate-env
     secrets:
