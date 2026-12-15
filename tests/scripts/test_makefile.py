@@ -23,9 +23,10 @@ UTC_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 def make(*args: str, env: dict[str, str] | None = None) -> str:
     if MAKE is None:
         pytest.fail("make is required for the Makefile tests")
-    base = {k: v for k, v in os.environ.items() if k not in {"GIT_SHA", "BUILD_TIME_UTC"}}
+    skipped = {"GIT_SHA", "BUILD_TIME_UTC", "MAKELEVEL", "MAKEFLAGS", "MFLAGS"}
+    base = {k: v for k, v in os.environ.items() if k not in skipped}
     result = subprocess.run(  # noqa: S603 -- fixed argv
-        [MAKE, "-s", *args],
+        [MAKE, "-s", "--no-print-directory", *args],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

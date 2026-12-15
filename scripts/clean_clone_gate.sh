@@ -136,6 +136,7 @@ write_env() { # throwaway .env: the repo's .env.example with this project and th
     } >"$clone/.env"
   )
   # the process environment would win over .env: drop whatever the caller (make, uv) had set
+  unset MAKELEVEL MAKEFLAGS MFLAGS MAKEOVERRIDES # `make clean-clone-gate` is not a parent make
   unset VIRTUAL_ENV COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME GIT_SHA BUILD_TIME_UTC
   unset DB_HOST_PORT DB_TEST_HOST_PORT REDIS_HOST_PORT API_HOST_PORT
   unset DB_ROOT_PASSWORD_FILE DB_API_PASSWORD_FILE DB_PLANNER_PASSWORD_FILE \
