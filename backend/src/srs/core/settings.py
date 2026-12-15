@@ -18,6 +18,8 @@ from urllib.parse import quote
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
+
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
 DEFAULT_REDIS_PORT = 6379  # the in-network port of the redis container
 DEFAULT_DB_CONNECT_TIMEOUT_S = 2  # ASSUMPTION: keeps /health/ready answering while the db is down
@@ -26,11 +28,33 @@ DB_CHARSET = "utf8mb4"  # ADR 0001: the schema and every connection are utf8mb4
 # Secret-bearing settings that may come from a `<name>_file` instead of the environment value.
 _SECRET_FILE_PREFIXES = ("db", "redis")
 
+# The radar site and its fence box: the Sutra values (DEC-020, ARCHITECTURE section 8). Every one
+# is overridable with SRS_SITE_* / SRS_FENCE_*; the domain holds no site literal. Q-site2 (open):
+# the Sutra front end puts the RX aperture about 450 m from this backend radar point.
+# Source: Sutra backend/propagation/config.yaml `radar:`.
+DEFAULT_SITE_LAT_DEG = 26.235936  # Guwahati
+DEFAULT_SITE_LON_DEG = 91.951668
+DEFAULT_SITE_HEIGHT_M = 112.59
+# Source: Sutra frontend/.../simulation/site.ts `FENCE` (boresight, scan limit) and
+# backend/propagation/config.yaml `fov:` (az, el and range limits).
+DEFAULT_FENCE_BORESIGHT_AZ_DEG = 0.0  # true north
+DEFAULT_FENCE_BORESIGHT_EL_DEG = 35.3
+DEFAULT_FENCE_AZ_MIN_DEG = -60.0  # relative to the boresight azimuth
+DEFAULT_FENCE_AZ_MAX_DEG = 60.0
+DEFAULT_FENCE_EL_MIN_DEG = 10.0
+DEFAULT_FENCE_EL_MAX_DEG = 70.0
+DEFAULT_FENCE_RANGE_MIN_KM = 0.0
+DEFAULT_FENCE_RANGE_MAX_KM = 2000.0
+DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
+NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
+
 
 class Settings(BaseSettings):
     """All configuration of the backend processes, validated once at start-up."""
 
-    model_config = SettingsConfigDict(env_prefix="SRS_", extra="ignore", frozen=True)
+    model_config = SettingsConfigDict(
+        env_prefix="SRS_", extra="ignore", frozen=True, env_parse_none_str=NONE_TEXT
+    )
 
     env: Literal["dev", "test", "prod"] = "dev"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -45,6 +69,20 @@ class Settings(BaseSettings):
     db_password: SecretStr
     db_password_file: Path | None = None
     db_connect_timeout_s: int = DEFAULT_DB_CONNECT_TIMEOUT_S
+
+    site_lat_deg: float = DEFAULT_SITE_LAT_DEG
+    site_lon_deg: float = DEFAULT_SITE_LON_DEG
+    site_height_m: float = DEFAULT_SITE_HEIGHT_M
+    fence_boresight_az_deg: float = DEFAULT_FENCE_BORESIGHT_AZ_DEG
+    fence_boresight_el_deg: float = DEFAULT_FENCE_BORESIGHT_EL_DEG
+    fence_az_min_deg: float = DEFAULT_FENCE_AZ_MIN_DEG
+    fence_az_max_deg: float = DEFAULT_FENCE_AZ_MAX_DEG
+    fence_el_min_deg: float = DEFAULT_FENCE_EL_MIN_DEG
+    fence_el_max_deg: float = DEFAULT_FENCE_EL_MAX_DEG
+    fence_range_min_km: float = DEFAULT_FENCE_RANGE_MIN_KM
+    fence_range_max_km: float | None = DEFAULT_FENCE_RANGE_MAX_KM
+    fence_scan_limit_deg: float = DEFAULT_FENCE_SCAN_LIMIT_DEG
+    t_min_s: int = DEFAULT_T_MIN_S  # ASSUMPTION (as in Samay): shortest pass worth planning
 
     redis_host: str = "localhost"
     redis_port: int = DEFAULT_REDIS_PORT
@@ -69,6 +107,24 @@ class Settings(BaseSettings):
                 raise ValueError(f"set {name} or {name}_FILE, not both")
             filled[password_key] = Path(filled[file_key]).read_text(encoding="utf-8").rstrip("\r\n")
         return filled
+
+    def radar_site(self) -> RadarSite:
+        """The configured site, fence box and minimum pass length as a domain value."""
+        return RadarSite(
+            Site(self.site_lat_deg, self.site_lon_deg, self.site_height_m),
+            Fence(
+                boresight_az_deg=self.fence_boresight_az_deg,
+                boresight_el_deg=self.fence_boresight_el_deg,
+                az_min_deg=self.fence_az_min_deg,
+                az_max_deg=self.fence_az_max_deg,
+                el_min_deg=self.fence_el_min_deg,
+                el_max_deg=self.fence_el_max_deg,
+                range_min_km=self.fence_range_min_km,
+                range_max_km=self.fence_range_max_km,
+                scan_limit_deg=self.fence_scan_limit_deg,
+            ),
+            self.t_min_s,
+        )
 
     def _mysql_url(self, scheme: str) -> str:
         user = quote(self.db_user, safe="")
