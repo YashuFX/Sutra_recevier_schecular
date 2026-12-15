@@ -98,7 +98,7 @@ source_pkgs = ["srs_contracts", "srs", "srs_hwsim"]
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 75                         # floor = backend total (R5.3); domain >= 90 % in `make gate`
+fail_under = 75                         # floor = backend total (R5.3); domain >= 85 % in `make gate` (DEC-011)
 exclude_also = ["if TYPE_CHECKING:"]
 
 [tool.uv]
