@@ -22,6 +22,7 @@ from srs.domain.tier1.capacity import admit_in_order
 from srs.domain.tier1.config import Priority, Weights
 from srs.domain.tier1.errors import ConfigInvalid
 from srs.domain.tier1.task import WaitReason
+from srs.domain.tier2.errors import Tier2ConfigInvalid
 
 REQUIRED = {"SRS_DB_USER": "srs_api"}
 
@@ -328,3 +329,37 @@ def test_a_beamwidth_outside_1_3_5_is_refused_at_start_up(
     _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_BEAMWIDTH_DEG": bad})
     with pytest.raises(BeamConfigInvalid):
         Settings().beam_config()
+
+
+def test_tier2_defaults_and_the_start_up_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = {**REQUIRED, "SRS_DB_PASSWORD": "pw"}
+    _env(monkeypatch, base)
+    config = Settings().tier2_config()
+    assert (config.frame_us, config.search_min_share, config.switch_guard_us) == (100_000, 0.2, 100)
+    assert (config.age_promote, config.max_rx_per_frame, config.max_spill_per_frame) == (3, 140, 1)
+    assert config.non_search_cap_us == 80_000
+    _env(monkeypatch, {**base, "SRS_TIER2_MAX_RX_PER_FRAME": "70", "SRS_TIER2_AGE_PROMOTE": "5"})
+    assert (Settings().tier2_config().max_rx_per_frame, Settings().tier2_config().age_promote) == (
+        70,
+        5,
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"SRS_TIER2_SEARCH_MIN_SHARE": "1.0"},
+        {"SRS_TIER2_MAX_SPILL_PER_FRAME": "2"},
+        {"SRS_TIER2_AGE_PROMOTE": "0"},
+        {"SRS_TIER2_SWITCH_GUARD_US": "-1"},
+        {"SRS_FRAME_US": "70000"},
+        {"SRS_TIER2_MAX_SPILL_PER_FRAME": "0"},  # the 134 760 us top class is over C: startup error
+        {"SRS_TIER1_CANDIDATE_N_PULSES": "12"},  # 12 x 13476 + g > 2C
+    ],
+)
+def test_a_bad_tier2_value_or_an_unplaceable_table_is_refused_at_start_up(
+    monkeypatch: pytest.MonkeyPatch, bad: dict[str, str]
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", **bad})
+    with pytest.raises(Tier2ConfigInvalid):
+        Settings().tier2_config()

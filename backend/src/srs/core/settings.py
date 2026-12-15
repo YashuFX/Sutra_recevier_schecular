@@ -22,10 +22,11 @@ from srs.domain.orbit.beam import BeamConfig
 from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.errors import WaveformTableInvalid
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
-from srs.domain.orbit.waveform import WaveformTable, table_from_limits
+from srs.domain.orbit.waveform import WaveformTable, largest_dwell_us, table_from_limits
 from srs.domain.tier1.candidates import CandidatePolicy
 from srs.domain.tier1.capacity import Budget, cap_from_decimal
 from srs.domain.tier1.config import Priority, PriorityValues, Tier1Config, Weights
+from srs.domain.tier2.config import Tier2Config, check_placeable
 from srs.domain.time.units import US_PER_SECOND
 
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
@@ -94,6 +95,16 @@ DEFAULT_WAVEFORM_GATE_HALF_LENGTH_KM = 20.0
 DEFAULT_WAVEFORM_PULSE_WIDTH_US = 0
 DEFAULT_WAVEFORM_RECOVERY_US = 0
 DEFAULT_WAVEFORM_MAX_DUTY = 0.10
+# Tier 2 (P04, DEC-026 / DEC-027). frame_us 100000: ARCHITECTURE section 8. search_min_share 0.20
+# and age_promote 3 are ASSUMPTIONs (GT_CORE T2 header); switch_guard_us 100 is US5027126;
+# max_rx_per_frame 140 is the open question B2/B3; max_spill_per_frame 1 is the B-series question
+# (the board executes one boundary-crossing look per frame; 0 forbids it).
+DEFAULT_FRAME_US = 100_000
+DEFAULT_TIER2_SEARCH_MIN_SHARE = 0.20
+DEFAULT_TIER2_SWITCH_GUARD_US = 100
+DEFAULT_TIER2_AGE_PROMOTE = 3
+DEFAULT_TIER2_MAX_RX_PER_FRAME = 140
+DEFAULT_TIER2_MAX_SPILL_PER_FRAME = 1
 M_PER_KM = 1000.0
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
@@ -154,6 +165,13 @@ class Settings(BaseSettings):
     tier1_candidate_priority: Priority = Priority.NORMAL
     tier1_candidate_revisit_s: int = DEFAULT_CANDIDATE_REVISIT_S
     tier1_candidate_n_pulses: int = DEFAULT_CANDIDATE_N_PULSES
+
+    frame_us: int = DEFAULT_FRAME_US
+    tier2_search_min_share: float = DEFAULT_TIER2_SEARCH_MIN_SHARE
+    tier2_switch_guard_us: int = DEFAULT_TIER2_SWITCH_GUARD_US
+    tier2_age_promote: int = DEFAULT_TIER2_AGE_PROMOTE
+    tier2_max_rx_per_frame: int = DEFAULT_TIER2_MAX_RX_PER_FRAME
+    tier2_max_spill_per_frame: int = DEFAULT_TIER2_MAX_SPILL_PER_FRAME
 
     waveform_class_limits_km: str = DEFAULT_WAVEFORM_CLASS_LIMITS_KM
     waveform_gate_half_length_km: float = DEFAULT_WAVEFORM_GATE_HALF_LENGTH_KM
@@ -269,6 +287,26 @@ class Settings(BaseSettings):
                 "class_limits_km", "the top class must hold the fence range limit plus the gate"
             )
         return table
+
+    def tier2_config(self) -> Tier2Config:
+        """The configured Tier 2 limits as a validated domain value (N-C1).
+
+        Start-up check (DEC-026 rule 7): the largest waveform-class dwell, at the candidate pulse
+        count (ASSUMPTION: confirm and tracker looks use no more pulses), plus the guard must be
+        placeable, or the configuration is refused here and not frame by frame.
+        """
+        config = Tier2Config(
+            frame_us=self.frame_us,
+            search_min_share=self.tier2_search_min_share,
+            switch_guard_us=self.tier2_switch_guard_us,
+            age_promote=self.tier2_age_promote,
+            max_rx_per_frame=self.tier2_max_rx_per_frame,
+            max_spill_per_frame=self.tier2_max_spill_per_frame,
+        )
+        check_placeable(
+            config, largest_dwell_us(self.tier1_candidate_n_pulses, self.waveform_table())
+        )
+        return config
 
     def candidate_policy(self) -> CandidatePolicy:
         """What a pass task takes from the operator: priority, revisit and pulses; the dwell is
