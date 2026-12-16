@@ -26,6 +26,7 @@ EXIT_KEPT, EXIT_BROKEN = 0, 1
 ALLOW = "a1-domain-allow-list"
 PURE = "a1-domain-pure"
 TIER1 = "a1-tier1-isolated"
+ICD = "a1-icd-isolated"
 ORBIT = "a4-orbit"
 HW_ONLY = "a4-hw-adapter-protected"
 SOCKETS = "a4-sockets"
@@ -55,6 +56,11 @@ PLANTS = [
     ("srs/domain/planted.py", "from srs import adapters\n", PURE),
     ("srs/domain/tier1/planted.py", "import srs.domain.tier2\n", TIER1),
     ("srs/domain/tier1/planted.py", "from srs.domain import compiler\n", TIER1),
+    # P05 D9: the ICD package never imports the compiler, Tier 1 / 2 or the orbit geometry.
+    ("srs/domain/icd/planted.py", "import srs.domain.compiler\n", ICD),
+    ("srs/domain/icd/planted.py", "import srs.domain.tier2\n", ICD),
+    ("srs/domain/icd/planted.py", "from srs.domain import tier1\n", ICD),
+    ("srs/domain/icd/planted.py", "import srs.domain.orbit.radar\n", ICD),
     # A2 / A3.
     ("srs/app/planted.py", "from srs.adapters import db\n", "a2-app"),
     ("srs/app/planted.py", "import sqlalchemy\n", "a2-app"),
@@ -106,6 +112,12 @@ ALLOWED = [
     ("srs/domain/planted.py", "from srs.domain import planted_peer\n"),
     ("srs/domain/planted.py", "from . import planted_peer\n"),
     ("srs/domain/tier2/planted.py", "import srs.domain.tier1\n"),
+    # P05 D9: the compiler may import the ICD, the orbit geometry and the Tier 2 values.
+    (
+        "srs/domain/compiler/planted.py",
+        "import srs.domain.icd\nimport srs.domain.orbit\nimport srs.domain.tier2\n",
+    ),
+    ("srs/domain/icd/planted.py", "import srs.domain.errors\nimport struct\nimport hashlib\n"),
     ("srs/adapters/orbit/planted.py", "import sgp4\n"),
     ("srs/adapters/orbit/planted.py", "import skyfield\n"),
     ("srs/domain/orbit/planted.py", "import numpy as np\nimport math\n"),

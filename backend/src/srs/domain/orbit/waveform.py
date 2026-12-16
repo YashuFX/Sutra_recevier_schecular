@@ -16,7 +16,8 @@ PRI of a class (P-N4): `ceil(2 R_max / c) + tau + t_recovery`, in whole microsec
 echo of the farthest target of the class returns, the transmitter has stopped and the receiver has
 recovered before the next pulse. The pulse width `tau` covers the sub-microsecond rounding margin
 of the ceiling and the tropospheric excess path (about 0.09 us two-way at 10 deg elevation; D8).
-Targets nearer than `c (tau + t_rec) / 2` are eclipsed: `check_gate_start` refuses such a gate.
+Targets nearer than `c (tau + t_rec) / 2` are eclipsed: `check_gate_start` refuses such a gate;
+`check_gate_end` refuses one that ends beyond the class window (P05 D14, DEC-029 rule 3).
 
 ASSUMPTIONs (all configuration, open hardware question Q-board; `Settings.waveform_table`):
 the class limits (250 km steps plus a top class that holds the 2000 km fence edge plus the gate
@@ -35,6 +36,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from srs.domain.orbit.errors import (
+    GateBeyondClass,
     GateInBlindRange,
     RangeBeyondTable,
     UnknownWaveform,
@@ -191,3 +193,22 @@ def check_gate_start(waveform_id: int, gate_start_m: float, table: WaveformTable
     blind_m = waveform_of(waveform_id, table).blind_range_m
     if gate_start_m < blind_m:
         raise GateInBlindRange(gate_start_m, blind_m)
+
+
+def check_gate_end(waveform_id: int, gate_end_m: float, table: WaveformTable) -> None:
+    """Refuse a gate that ends beyond the class window `r_max_m` (PC-P3b, DEC-029 rule 3).
+
+    The PRI of a class holds the echo of `r_max_m` and no more: a gate end past it would receive
+    the next pulse's echo. This is the DEC-023a rule checked where the gate is made.
+    """
+    r_max_m = waveform_of(waveform_id, table).r_max_m
+    if gate_end_m > r_max_m:
+        raise GateBeyondClass(gate_end_m, r_max_m)
+
+
+def check_gate(
+    waveform_id: int, gate_start_m: float, gate_end_m: float, table: WaveformTable
+) -> None:
+    """Both gate invariants of every look: start >= blind range, end <= class `r_max_m`."""
+    check_gate_start(waveform_id, gate_start_m, table)
+    check_gate_end(waveform_id, gate_end_m, table)

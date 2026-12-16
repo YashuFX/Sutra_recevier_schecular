@@ -24,6 +24,15 @@ backstop (ASSUMPTION 3 days, "for perigee below 500 km", Physics; too loose at 1
 The literature this was recalled from (Vallado and Cefola, AAS 12-202, 2012; Flohrer et al.,
 AMOS 2008) is UNVERIFIED (from memory; not looked up): do not read it as a source. The age is
 never negative: an element set from the future (clock skew) is treated as age 0.
+
+GATE_TOO_SHORT (P05 D4 / D15, DEC-029 rule 3). The ICD range gate is `[R_mid - h, R_mid + h]` about
+the **mid-dwell** range with h the gate half-length, and the waveform class holds only that window,
+so the gate may not be widened. It is too short for the cue when the k-sigma along-track box plus
+the range walk of the target during the dwell no longer fits inside h:
+k sigma + |rho_dot| D / 2 > h (rho_dot from the mid-dwell `Pointing`; the second-order term
+rho_ddot D^2 / 8 stays below 1 m and is ignored). The conservative reading takes the whole box as
+range extent (no |rho_dot| / v projection). At h 20 km, k 3, rho_dot 7 km/s and D 134 760 us the
+walk is 471.7 m and the sigma limit 6 509 m (6 667 m at rho_dot 0).
 """
 
 from __future__ import annotations
@@ -33,7 +42,9 @@ from dataclasses import dataclass
 from enum import Enum
 
 from srs.domain.errors import InvariantError
-from srs.domain.time.units import US_PER_DAY
+from srs.domain.time.units import US_PER_DAY, US_PER_SECOND
+
+HALF_DWELL = 0.5  # the target walks +-|rho_dot| D / 2 about the mid-dwell range
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +110,7 @@ class DegradedReason(Enum):
 
     BOX_TOO_WIDE = "BOX_TOO_WIDE"  # the k-sigma box is wider than one beam position covers
     STALE_TLE = "STALE_TLE"  # the element set is older than `stale_age_us`
+    GATE_TOO_SHORT = "GATE_TOO_SHORT"  # k sigma + the range walk does not fit the gate half-length
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,13 +132,34 @@ class CueEvaluation:
         return ", ".join(reason.value for reason in self.reasons)
 
 
+@dataclass(frozen=True, slots=True)
+class GateWindow:
+    """The range gate of a look as the cue sees it: half-length h, mid-dwell rho_dot and dwell."""
+
+    half_length_m: float
+    range_rate_mps: float
+    dwell_us: int
+
+
+def range_walk_m(range_rate_mps: float, dwell_us: int) -> float:
+    """How far the range moves either side of the mid-dwell value: |rho_dot| D / 2, metres."""
+    return abs(range_rate_mps) * (dwell_us / US_PER_SECOND) * HALF_DWELL
+
+
 def evaluate_cue(
-    model: CueModel, epoch_us: int, t_look_us: int, range_m: float, coverage_radius_deg: float
+    model: CueModel,
+    epoch_us: int,
+    t_look_us: int,
+    range_m: float,
+    coverage_radius_deg: float,
+    gate: GateWindow | None = None,
 ) -> CueEvaluation:
-    """The cue box **at one look** and its DEGRADED flag (P04 D3, N-C5).
+    """The cue box **at one look** and its DEGRADED flag (P04 D3, N-C5; P05 D4 / D15).
 
     `epoch_us` is the TLE epoch, `t_look_us` the look's mid-dwell, `range_m` the predicted range
-    there and `coverage_radius_deg` what one beam position covers.
+    there and `coverage_radius_deg` what one beam position covers. With a `gate` the range gate is
+    checked too (`GATE_TOO_SHORT`, module docstring); without it only the angular rule applies
+    (P04 behaviour).
     """
     age_us = tle_age_us(t_look_us, epoch_us)
     sigma_m = sigma_along_m(model, age_us)
@@ -136,4 +169,8 @@ def evaluate_cue(
         reasons.append(DegradedReason.BOX_TOO_WIDE)
     if model.stale_age_us is not None and age_us > model.stale_age_us:
         reasons.append(DegradedReason.STALE_TLE)
+    if gate is not None:
+        extent_m = model.k * sigma_m + range_walk_m(gate.range_rate_mps, gate.dwell_us)
+        if extent_m > gate.half_length_m:
+            reasons.append(DegradedReason.GATE_TOO_SHORT)
     return CueEvaluation(age_us, sigma_m, half_angle_deg, tuple(reasons))

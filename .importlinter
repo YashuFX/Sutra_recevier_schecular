@@ -62,6 +62,19 @@ forbidden_modules =
     srs.domain.compiler
     srs.domain.icd
 
+[importlinter:contract:a1-icd-isolated]
+name = A1 domain.icd never imports domain.compiler, domain.tier2, domain.tier1 or domain.orbit
+type = forbidden
+# P05 D9: the ICD messages and packers are pure bytes-and-integers values; the compiler imports
+# them, never the other way round, so the wire format cannot depend on the planner or the geometry.
+source_modules =
+    srs.domain.icd
+forbidden_modules =
+    srs.domain.compiler
+    srs.domain.tier2
+    srs.domain.tier1
+    srs.domain.orbit
+
 [importlinter:contract:a2-app]
 name = A2 app never imports api, adapters, SQLAlchemy, Redis, Celery or FastAPI
 type = forbidden

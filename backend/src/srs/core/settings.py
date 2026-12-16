@@ -18,15 +18,22 @@ from urllib.parse import quote
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from srs.domain.compiler.config import (
+    DEFAULT_ICD_CLASS,
+    CompilerConfig,
+    pointing_frame_of,
+)
 from srs.domain.orbit.beam import BeamConfig
 from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.errors import WaveformTableInvalid
+from srs.domain.orbit.search import SearchConfig
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
 from srs.domain.orbit.waveform import WaveformTable, largest_dwell_us, table_from_limits
 from srs.domain.tier1.candidates import CandidatePolicy
 from srs.domain.tier1.capacity import Budget, cap_from_decimal
 from srs.domain.tier1.config import Priority, PriorityValues, Tier1Config, Weights
 from srs.domain.tier2.config import Tier2Config, check_placeable
+from srs.domain.tier2.model import LookClass
 from srs.domain.time.units import SECONDS_PER_DAY, US_PER_SECOND
 
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
@@ -55,11 +62,10 @@ DEFAULT_FENCE_EL_MAX_DEG = 70.0
 DEFAULT_FENCE_RANGE_MIN_KM = 0.0
 DEFAULT_FENCE_RANGE_MAX_KM = 2000.0
 DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
-# Cue box (P02 T4, PHY-23). ASSUMPTION: no golden fixes k or the error growth. k = 3 is the
-# 3-sigma box of GT PHY-23; 1 km at epoch plus 1 km/day is an order-of-magnitude along-track figure
-# for a linear model valid for about 500-900 km altitude (Physics sign-off P02 F-03: age-squared
-# term and calibration later). The literature it was recalled from (Vallado and Cefola, AAS 12-202,
-# 2012; Flohrer et al., AMOS 2008) is UNVERIFIED (from memory; not looked up).
+# Cue box (P02 T4, PHY-23). ASSUMPTION: no golden fixes k or the error growth. k = 3 is the 3-sigma
+# box of GT PHY-23; 1 km at epoch plus 1 km/day is an order-of-magnitude along-track figure for a
+# linear model valid for about 500-900 km altitude (Physics sign-off P02 F-03: age-squared term and
+# calibration later). The literature behind it is UNVERIFIED (see `orbit/cue.py`).
 DEFAULT_CUE_K = 3.0
 DEFAULT_CUE_SIGMA_EPOCH_M = 1000.0
 DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY = 1000.0
@@ -70,11 +76,10 @@ DEFAULT_CUE_SIGMA_ACCEL_M_PER_DAY2 = 0.0
 DEFAULT_CUE_STALE_AGE_S = 3 * SECONDS_PER_DAY
 # Beamwidth (DEC-024, P04 D5): 1, 3 or 5 degrees, default 3; the TX beamwidth defaults to it.
 DEFAULT_BEAMWIDTH_DEG = 3.0
-# Tier 1 (P03). Weights: proposed architecture section 2 and GT T1-01 (w_m 0.15, w_r 0.10; NOT
-# Sutra's mapping, FND-010). Budgets: GT_CORE Tier 1 header / ARCHITECTURE section 8 (user: do not
-# judge whether 140 is enough). Priority values, default mission importance and the 600 s horizon:
-# Sutra scheduler_config.py / mission.py. Lead 60 s: GT_CORE. max_pass_s 1200 and the candidate
-# policy below are ASSUMPTIONs (phase file P03; DEC-023 for the 10 pulses).
+# Tier 1 (P03). Weights: architecture section 2 and GT T1-01 (NOT Sutra's mapping, FND-010).
+# Budgets: GT_CORE Tier 1 header / ARCHITECTURE section 8 (user: do not judge whether 140 is
+# enough). Priority values, mission importance, 600 s horizon: Sutra scheduler_config.py /
+# mission.py. Lead 60 s: GT_CORE. max_pass_s 1200 and the candidate policy are ASSUMPTIONs (P03).
 DEFAULT_TIER1_W_P = 0.40
 DEFAULT_TIER1_W_T = 0.35
 DEFAULT_TIER1_W_M = 0.15
@@ -91,25 +96,27 @@ DEFAULT_RX_BEAMS_PER_OBJECT = 7
 DEFAULT_TX_OCCUPANCY_CAP = 0.70
 DEFAULT_CANDIDATE_REVISIT_S = 1  # ASSUMPTION: the revisit of the T1-04 scenario
 DEFAULT_CANDIDATE_N_PULSES = 10  # DEC-023 (10 pulses per dwell)
-# Waveform table (P04 D1 / D6, DEC-023). ASSUMPTION (Q-board, open): 250 km range classes up to the
-# 2000 km fence edge plus a top class at fence edge + gate half-length; tau and t_recovery 0 until
-# the board gives them (then PRI = ceil(2 R_max / c), the DEC-023 figure); duty limit 0.10 is a
-# placeholder. The gate half-length 20 km is the ICD-02 gate (845000-885000 m around 865 km).
+# Waveform table (P04 D1 / D6, DEC-023). ASSUMPTION (Q-board): 250 km classes to the 2000 km fence
+# edge plus a top class at edge + gate half-length; tau and t_recovery 0 until the board answers
+# (PRI = ceil(2 R_max / c)); duty limit 0.10 is a placeholder; half-length 20 km is the ICD-02 gate.
 DEFAULT_WAVEFORM_CLASS_LIMITS_KM = "250,500,750,1000,1250,1500,1750,2000,2020"
 DEFAULT_WAVEFORM_GATE_HALF_LENGTH_KM = 20.0
 DEFAULT_WAVEFORM_PULSE_WIDTH_US = 0
 DEFAULT_WAVEFORM_RECOVERY_US = 0
 DEFAULT_WAVEFORM_MAX_DUTY = 0.10
-# Tier 2 (P04, DEC-026 / DEC-027). frame_us 100000: ARCHITECTURE section 8. search_min_share 0.20
-# and age_promote 3 are ASSUMPTIONs (GT_CORE T2 header); switch_guard_us 100 is US5027126;
-# max_rx_per_frame 140 is the open question B2/B3; max_spill_per_frame 1 is the B-series question
-# (the board executes one boundary-crossing look per frame; 0 forbids it).
+# Tier 2 (P04, DEC-026 / DEC-027). frame_us: ARCHITECTURE section 8. search_min_share and
+# age_promote are ASSUMPTIONs (GT_CORE T2 header); switch_guard_us is US5027126; max_rx_per_frame
+# is B2/B3; max_spill_per_frame 1 is the B-series question (0 forbids a boundary-crossing look).
 DEFAULT_FRAME_US = 100_000
 DEFAULT_TIER2_SEARCH_MIN_SHARE = 0.20
 DEFAULT_TIER2_SWITCH_GUARD_US = 100
 DEFAULT_TIER2_AGE_PROMOTE = 3
 DEFAULT_TIER2_MAX_RX_PER_FRAME = 140
 DEFAULT_TIER2_MAX_SPILL_PER_FRAME = 1
+# Compiler (P05, DEC-028 / DEC-029). Q-board (open): ASSUMPTION absolute az / el, and the class
+# bytes CONFIRM 0 / TRACK 1 / CUED 2 / SEARCH 3 (ICD-02's class 1 is TRACK). `max_rx_per_frame`
+# is read from the Tier 2 key.
+DEFAULT_COMPILER_POINTING_FRAME = "ABSOLUTE_AZEL"
 M_PER_KM = 1000.0
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
@@ -185,6 +192,15 @@ class Settings(BaseSettings):
     waveform_pulse_width_us: int = DEFAULT_WAVEFORM_PULSE_WIDTH_US
     waveform_recovery_us: int = DEFAULT_WAVEFORM_RECOVERY_US
     waveform_max_duty: float = DEFAULT_WAVEFORM_MAX_DUTY
+
+    # P05 D3 ASSUMPTIONs (ARCHITECTURE section 8): the candidate pulse count, a minimum of one.
+    search_pulses: int = DEFAULT_CANDIDATE_N_PULSES
+    search_min_pulses: int = 1
+    compiler_pointing_frame: str = DEFAULT_COMPILER_POINTING_FRAME
+    compiler_class_confirm: int = DEFAULT_ICD_CLASS[LookClass.CONFIRM]
+    compiler_class_track: int = DEFAULT_ICD_CLASS[LookClass.TRACK]
+    compiler_class_cued: int = DEFAULT_ICD_CLASS[LookClass.CUED]
+    compiler_class_search: int = DEFAULT_ICD_CLASS[LookClass.SEARCH]
 
     redis_host: str = "localhost"
     redis_port: int = DEFAULT_REDIS_PORT
@@ -320,6 +336,32 @@ class Settings(BaseSettings):
             config, largest_dwell_us(self.tier1_candidate_n_pulses, self.waveform_table())
         )
         return config
+
+    def search_config(self) -> SearchConfig:
+        """The configured search-look sizing (P05 D3); invalid values are refused here."""
+        guard_us = self.tier2_switch_guard_us
+        return SearchConfig(self.frame_us, guard_us, self.search_pulses, self.search_min_pulses)
+
+    def compiler_config(self) -> CompilerConfig:
+        """The configured compiler inputs as a validated domain value (P05 D6, D11).
+
+        Start-up check (DEC-029 rule 4): `max_rx_per_frame` above 256 is refused here, because
+        the wire look_id holds a look's order in 8 bits.
+        """
+        return CompilerConfig(
+            radar_site=self.radar_site(),
+            waveforms=self.waveform_table(),
+            beam=self.beam_config(),
+            cue_model=self.cue_model(),
+            class_bytes={
+                LookClass.CONFIRM: self.compiler_class_confirm,
+                LookClass.TRACK: self.compiler_class_track,
+                LookClass.CUED: self.compiler_class_cued,
+                LookClass.SEARCH: self.compiler_class_search,
+            },
+            max_rx_per_frame=self.tier2_max_rx_per_frame,
+            pointing_frame=pointing_frame_of(self.compiler_pointing_frame),
+        )
 
     def candidate_policy(self) -> CandidatePolicy:
         """What a pass task takes from the operator: priority, revisit and pulses; the dwell is

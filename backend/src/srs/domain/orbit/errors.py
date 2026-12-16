@@ -63,6 +63,17 @@ class GateInBlindRange(DomainError):  # noqa: N818 -- a physical condition (N-B3
         self.blind_range_m = blind_range_m
 
 
+class GateBeyondClass(DomainError):  # noqa: N818 -- a physical condition (PC-P3b, DEC-029 rule 3)
+    """A receive gate ends beyond the range window of its waveform class."""
+
+    def __init__(self, gate_end_m: float, class_r_max_m: float) -> None:
+        super().__init__(
+            f"gate_end {gate_end_m:.1f} m is beyond the class window {class_r_max_m:.1f} m"
+        )
+        self.gate_end_m = gate_end_m
+        self.class_r_max_m = class_r_max_m
+
+
 class BeamConfigInvalid(DomainError):  # noqa: N818 -- the name states the condition (T1-02 style)
     """The beamwidth is not one of the configured options (DEC-024) or the TX one is unusable."""
 
