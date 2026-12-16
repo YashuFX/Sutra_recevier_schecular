@@ -3,10 +3,11 @@
 New code (Sutra only names the options: `feat_yash_2609` "beam width 1 / 3 / 5 deg").
 
 The beamwidth is configuration: exactly 1, 3 or 5 degrees, default 3 (DEC-024); any other value
-is a typed error at start-up. The 7-beam RX cluster covers a radius of one beamwidth about the look
-direction (centre beam plus a ring of neighbours one beamwidth away); the TX footprint covers half
-its beamwidth. A cue box is searched with one look only when it fits the smaller of the two
-(Physics P-N5, N-C4):
+is a typed error at start-up. The 7-beam RX cluster is a centre beam plus six neighbours at
+sqrt(3) r = 0.866 bw (r = bw / 2, `CLUSTER_SQUINT_BEAMWIDTHS`); the union of their -3 dB circles
+covers radius 2 r = bw with no hole (`CLUSTER_RADIUS_BEAMWIDTHS`, the coverage radius, P04
+PHASE-CHECK PC-P1, FND-020). The TX footprint covers half its beamwidth. A cue box is searched
+with one look only when it fits the smaller of the two (Physics P-N5, N-C4):
 
     coverage_radius = min(beamwidth, tx_beamwidth / 2)
 
@@ -26,7 +27,10 @@ from srs.domain.errors import InvariantError
 from srs.domain.orbit.errors import BeamConfigInvalid
 
 ALLOWED_BEAMWIDTHS_DEG = (1.0, 3.0, 5.0)  # DEC-024, confirmed by the user 2026-12-15
-CLUSTER_RADIUS_BEAMWIDTHS = 1.0  # the 7-beam cluster reaches one beamwidth from its centre
+CLUSTER_RADIUS_BEAMWIDTHS = 1.0  # the 7-beam cluster covers one beamwidth from its centre (2 r)
+# Centre to each outer beam, true angle: the hex spacing sqrt(3) r with r = bw / 2 whose -3 dB
+# circles cover radius 2 r with no hole (DEC-029 rule 1; spacing = bw would leave holes).
+CLUSTER_SQUINT_BEAMWIDTHS = math.sqrt(3) / 2
 TX_RADIUS_FRACTION = 0.5  # a TX footprint covers half its beamwidth either side
 
 

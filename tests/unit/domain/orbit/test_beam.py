@@ -11,6 +11,8 @@ from hypothesis import strategies as st
 from srs.domain.errors import InvariantError
 from srs.domain.orbit.beam import (
     ALLOWED_BEAMWIDTHS_DEG,
+    CLUSTER_RADIUS_BEAMWIDTHS,
+    CLUSTER_SQUINT_BEAMWIDTHS,
     BeamConfig,
     coverage_radius_deg,
     max_covered_sigma_m,
@@ -93,3 +95,11 @@ def test_an_unusable_tx_beamwidth_is_a_typed_config_error(bad: float) -> None:
 def test_coverage_needs_a_positive_range_and_k(range_m: float, k: float) -> None:
     with pytest.raises(InvariantError):
         max_covered_sigma_m(BeamConfig(3.0, 3.0), range_m, k)
+
+
+def test_the_cluster_squint_is_the_hex_spacing_of_the_coverage_radius() -> None:
+    """DEC-029 rule 1: 2 / sqrt(3) x squint == the coverage radius, so the two never drift."""
+    assert 2 / math.sqrt(3) * CLUSTER_SQUINT_BEAMWIDTHS == pytest.approx(
+        CLUSTER_RADIUS_BEAMWIDTHS, abs=1e-15
+    )
+    assert round(CLUSTER_SQUINT_BEAMWIDTHS, 3) == 0.866
