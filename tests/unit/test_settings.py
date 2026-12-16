@@ -11,14 +11,18 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 from tests.fixtures.passes import SUTRA_RADAR
+from tests.fixtures.waveforms import DEFAULT_TABLE
 from tests.golden.tier1_fixture import GT_CONFIG, task_of
 
 from srs.core.settings import DEFAULT_MYSQL_PORT, DEFAULT_REDIS_PORT, Settings
 from srs.domain.errors import InvariantError
+from srs.domain.orbit.beam import BeamConfig
+from srs.domain.orbit.errors import BeamConfigInvalid, WaveformTableInvalid
 from srs.domain.tier1.capacity import admit_in_order
 from srs.domain.tier1.config import Priority, Weights
 from srs.domain.tier1.errors import ConfigInvalid
 from srs.domain.tier1.task import WaitReason
+from srs.domain.tier2.errors import Tier2ConfigInvalid
 
 REQUIRED = {"SRS_DB_USER": "srs_api"}
 
@@ -178,6 +182,29 @@ def test_the_cue_model_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -
         Settings().cue_model()
 
 
+def test_the_cue_model_has_the_age_squared_term_off_and_a_three_day_backstop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P04 D3: sigma2 defaults to 0 (PHY-23 unchanged), the stale backstop to 3 days; both are
+    overridable and a bad value is refused when the domain value is built."""
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    model = Settings().cue_model()
+    assert model.sigma_accel_m_per_day2 == 0.0
+    assert model.stale_age_us == 3 * 86_400 * 1_000_000
+    over = {**REQUIRED, "SRS_DB_PASSWORD": "pw"}
+    _env(
+        monkeypatch, {**over, "SRS_CUE_SIGMA_ACCEL_M_PER_DAY2": "50", "SRS_CUE_STALE_AGE_S": "7200"}
+    )
+    tuned = Settings().cue_model()
+    assert (tuned.sigma_accel_m_per_day2, tuned.stale_age_us) == (50.0, 7_200_000_000)
+    _env(monkeypatch, {**over, "SRS_CUE_SIGMA_ACCEL_M_PER_DAY2": "-1"})
+    with pytest.raises(InvariantError):
+        Settings().cue_model()
+    _env(monkeypatch, {**over, "SRS_CUE_STALE_AGE_S": "0"})
+    with pytest.raises(InvariantError):
+        Settings().cue_model()
+
+
 def test_the_text_none_is_a_valid_value_of_any_other_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -261,3 +288,101 @@ def test_the_candidate_policy_defaults_and_overrides(monkeypatch: pytest.MonkeyP
         {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_TIER1_CANDIDATE_PRIORITY": "HIGH"},
     )
     assert Settings().candidate_policy().priority is Priority.HIGH
+
+
+def test_the_default_waveform_table_is_the_test_fixture_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    table = Settings().waveform_table()
+    assert table == DEFAULT_TABLE
+    assert Settings().candidate_policy().waveforms == table
+
+
+def test_waveform_settings_override_and_a_short_top_class_is_a_config_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = {**REQUIRED, "SRS_DB_PASSWORD": "pw"}
+    _env(
+        monkeypatch,
+        {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,2020", "SRS_WAVEFORM_PULSE_WIDTH_US": "100"},
+    )
+    table = Settings().waveform_table()
+    assert [entry.waveform_id for entry in table.classes] == [1, 2]
+    assert table.classes[0].pri_us == 6_672 + 100
+    _env(monkeypatch, {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,2000"})
+    with pytest.raises(WaveformTableInvalid, match="top class"):  # 2000 < 2000 + the 20 km gate
+        Settings().waveform_table()
+    _env(monkeypatch, {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,abc"})
+    with pytest.raises(WaveformTableInvalid, match="comma"):
+        Settings().waveform_table()
+    _env(monkeypatch, {**base, "SRS_WAVEFORM_CLASS_LIMITS_KM": "1000,500"})
+    with pytest.raises(WaveformTableInvalid, match="rising"):
+        Settings().waveform_table()
+    _env(
+        monkeypatch,
+        {**base, "SRS_FENCE_RANGE_MAX_KM": "none", "SRS_WAVEFORM_CLASS_LIMITS_KM": "500"},
+    )
+    assert Settings().waveform_table().r_max_m == 500_000.0  # no fence limit: nothing to hold
+
+
+def test_the_beamwidth_defaults_to_3_degrees_and_the_tx_beamwidth_follows_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw"})
+    assert Settings().beam_config() == BeamConfig(3.0, 3.0)
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_BEAMWIDTH_DEG": "5"})
+    assert Settings().beam_config() == BeamConfig(5.0, 5.0)
+    _env(
+        monkeypatch,
+        {
+            **REQUIRED,
+            "SRS_DB_PASSWORD": "pw",
+            "SRS_BEAMWIDTH_DEG": "1",
+            "SRS_TX_BEAMWIDTH_DEG": "6",
+        },
+    )
+    assert Settings().beam_config() == BeamConfig(1.0, 6.0)
+
+
+@pytest.mark.parametrize("bad", ["2", "0", "4", "-3", "10"])
+def test_a_beamwidth_outside_1_3_5_is_refused_at_start_up(
+    monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", "SRS_BEAMWIDTH_DEG": bad})
+    with pytest.raises(BeamConfigInvalid):
+        Settings().beam_config()
+
+
+def test_tier2_defaults_and_the_start_up_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = {**REQUIRED, "SRS_DB_PASSWORD": "pw"}
+    _env(monkeypatch, base)
+    config = Settings().tier2_config()
+    assert (config.frame_us, config.search_min_share, config.switch_guard_us) == (100_000, 0.2, 100)
+    assert (config.age_promote, config.max_rx_per_frame, config.max_spill_per_frame) == (3, 140, 1)
+    assert config.non_search_cap_us == 80_000
+    _env(monkeypatch, {**base, "SRS_TIER2_MAX_RX_PER_FRAME": "70", "SRS_TIER2_AGE_PROMOTE": "5"})
+    assert (Settings().tier2_config().max_rx_per_frame, Settings().tier2_config().age_promote) == (
+        70,
+        5,
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"SRS_TIER2_SEARCH_MIN_SHARE": "1.0"},
+        {"SRS_TIER2_MAX_SPILL_PER_FRAME": "2"},
+        {"SRS_TIER2_AGE_PROMOTE": "0"},
+        {"SRS_TIER2_SWITCH_GUARD_US": "-1"},
+        {"SRS_FRAME_US": "70000"},
+        {"SRS_TIER2_MAX_SPILL_PER_FRAME": "0"},  # the 134 760 us top class is over C: startup error
+        {"SRS_TIER1_CANDIDATE_N_PULSES": "12"},  # 12 x 13476 + g > 2C
+    ],
+)
+def test_a_bad_tier2_value_or_an_unplaceable_table_is_refused_at_start_up(
+    monkeypatch: pytest.MonkeyPatch, bad: dict[str, str]
+) -> None:
+    _env(monkeypatch, {**REQUIRED, "SRS_DB_PASSWORD": "pw", **bad})
+    with pytest.raises(Tier2ConfigInvalid):
+        Settings().tier2_config()

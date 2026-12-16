@@ -18,12 +18,16 @@ from urllib.parse import quote
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from srs.domain.orbit.beam import BeamConfig
 from srs.domain.orbit.cue import CueModel
+from srs.domain.orbit.errors import WaveformTableInvalid
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
+from srs.domain.orbit.waveform import WaveformTable, largest_dwell_us, table_from_limits
 from srs.domain.tier1.candidates import CandidatePolicy
 from srs.domain.tier1.capacity import Budget, cap_from_decimal
 from srs.domain.tier1.config import Priority, PriorityValues, Tier1Config, Weights
-from srs.domain.time.units import US_PER_SECOND
+from srs.domain.tier2.config import Tier2Config, check_placeable
+from srs.domain.time.units import SECONDS_PER_DAY, US_PER_SECOND
 
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
 DEFAULT_REDIS_PORT = 6379  # the in-network port of the redis container
@@ -59,6 +63,13 @@ DEFAULT_FENCE_SCAN_LIMIT_DEG = 70.0  # off the array boresight
 DEFAULT_CUE_K = 3.0
 DEFAULT_CUE_SIGMA_EPOCH_M = 1000.0
 DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY = 1000.0
+# P04 D3. The age-squared (drag) term is 0 until residuals calibrate it (P10): PHY-23 unchanged.
+# The stale-TLE backstop is an ASSUMPTION (Physics: "e.g. 3 days for perigee < 500 km"); the
+# DEGRADED rule itself is geometric (P-N6, `cue.evaluate_cue`).
+DEFAULT_CUE_SIGMA_ACCEL_M_PER_DAY2 = 0.0
+DEFAULT_CUE_STALE_AGE_S = 3 * SECONDS_PER_DAY
+# Beamwidth (DEC-024, P04 D5): 1, 3 or 5 degrees, default 3; the TX beamwidth defaults to it.
+DEFAULT_BEAMWIDTH_DEG = 3.0
 # Tier 1 (P03). Weights: proposed architecture section 2 and GT T1-01 (w_m 0.15, w_r 0.10; NOT
 # Sutra's mapping, FND-010). Budgets: GT_CORE Tier 1 header / ARCHITECTURE section 8 (user: do not
 # judge whether 140 is enough). Priority values, default mission importance and the 600 s horizon:
@@ -80,6 +91,26 @@ DEFAULT_RX_BEAMS_PER_OBJECT = 7
 DEFAULT_TX_OCCUPANCY_CAP = 0.70
 DEFAULT_CANDIDATE_REVISIT_S = 1  # ASSUMPTION: the revisit of the T1-04 scenario
 DEFAULT_CANDIDATE_N_PULSES = 10  # DEC-023 (10 pulses per dwell)
+# Waveform table (P04 D1 / D6, DEC-023). ASSUMPTION (Q-board, open): 250 km range classes up to the
+# 2000 km fence edge plus a top class at fence edge + gate half-length; tau and t_recovery 0 until
+# the board gives them (then PRI = ceil(2 R_max / c), the DEC-023 figure); duty limit 0.10 is a
+# placeholder. The gate half-length 20 km is the ICD-02 gate (845000-885000 m around 865 km).
+DEFAULT_WAVEFORM_CLASS_LIMITS_KM = "250,500,750,1000,1250,1500,1750,2000,2020"
+DEFAULT_WAVEFORM_GATE_HALF_LENGTH_KM = 20.0
+DEFAULT_WAVEFORM_PULSE_WIDTH_US = 0
+DEFAULT_WAVEFORM_RECOVERY_US = 0
+DEFAULT_WAVEFORM_MAX_DUTY = 0.10
+# Tier 2 (P04, DEC-026 / DEC-027). frame_us 100000: ARCHITECTURE section 8. search_min_share 0.20
+# and age_promote 3 are ASSUMPTIONs (GT_CORE T2 header); switch_guard_us 100 is US5027126;
+# max_rx_per_frame 140 is the open question B2/B3; max_spill_per_frame 1 is the B-series question
+# (the board executes one boundary-crossing look per frame; 0 forbids it).
+DEFAULT_FRAME_US = 100_000
+DEFAULT_TIER2_SEARCH_MIN_SHARE = 0.20
+DEFAULT_TIER2_SWITCH_GUARD_US = 100
+DEFAULT_TIER2_AGE_PROMOTE = 3
+DEFAULT_TIER2_MAX_RX_PER_FRAME = 140
+DEFAULT_TIER2_MAX_SPILL_PER_FRAME = 1
+M_PER_KM = 1000.0
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
 
@@ -118,6 +149,11 @@ class Settings(BaseSettings):
     cue_k: float = DEFAULT_CUE_K
     cue_sigma_epoch_m: float = DEFAULT_CUE_SIGMA_EPOCH_M
     cue_sigma_growth_m_per_day: float = DEFAULT_CUE_SIGMA_GROWTH_M_PER_DAY
+    cue_sigma_accel_m_per_day2: float = DEFAULT_CUE_SIGMA_ACCEL_M_PER_DAY2
+    cue_stale_age_s: int = DEFAULT_CUE_STALE_AGE_S
+
+    beamwidth_deg: float = DEFAULT_BEAMWIDTH_DEG
+    tx_beamwidth_deg: float | None = None  # None: the same as beamwidth_deg (Physics P-N5)
 
     tier1_w_p: float = DEFAULT_TIER1_W_P
     tier1_w_t: float = DEFAULT_TIER1_W_T
@@ -136,6 +172,19 @@ class Settings(BaseSettings):
     tier1_candidate_priority: Priority = Priority.NORMAL
     tier1_candidate_revisit_s: int = DEFAULT_CANDIDATE_REVISIT_S
     tier1_candidate_n_pulses: int = DEFAULT_CANDIDATE_N_PULSES
+
+    frame_us: int = DEFAULT_FRAME_US
+    tier2_search_min_share: float = DEFAULT_TIER2_SEARCH_MIN_SHARE
+    tier2_switch_guard_us: int = DEFAULT_TIER2_SWITCH_GUARD_US
+    tier2_age_promote: int = DEFAULT_TIER2_AGE_PROMOTE
+    tier2_max_rx_per_frame: int = DEFAULT_TIER2_MAX_RX_PER_FRAME
+    tier2_max_spill_per_frame: int = DEFAULT_TIER2_MAX_SPILL_PER_FRAME
+
+    waveform_class_limits_km: str = DEFAULT_WAVEFORM_CLASS_LIMITS_KM
+    waveform_gate_half_length_km: float = DEFAULT_WAVEFORM_GATE_HALF_LENGTH_KM
+    waveform_pulse_width_us: int = DEFAULT_WAVEFORM_PULSE_WIDTH_US
+    waveform_recovery_us: int = DEFAULT_WAVEFORM_RECOVERY_US
+    waveform_max_duty: float = DEFAULT_WAVEFORM_MAX_DUTY
 
     redis_host: str = "localhost"
     redis_port: int = DEFAULT_REDIS_PORT
@@ -190,7 +239,18 @@ class Settings(BaseSettings):
 
     def cue_model(self) -> CueModel:
         """The configured cue box growth model as a domain value."""
-        return CueModel(self.cue_k, self.cue_sigma_epoch_m, self.cue_sigma_growth_m_per_day)
+        return CueModel(
+            self.cue_k,
+            self.cue_sigma_epoch_m,
+            self.cue_sigma_growth_m_per_day,
+            self.cue_sigma_accel_m_per_day2,
+            self.cue_stale_age_s * US_PER_SECOND,
+        )
+
+    def beam_config(self) -> BeamConfig:
+        """The configured beamwidths as a validated domain value (DEC-024: {1, 3, 5} degrees)."""
+        tx_deg = self.beamwidth_deg if self.tx_beamwidth_deg is None else self.tx_beamwidth_deg
+        return BeamConfig(self.beamwidth_deg, tx_deg)
 
     def tier1_config(self) -> Tier1Config:
         """The configured Tier 1 weights, budgets and timing as a validated domain value.
@@ -214,13 +274,61 @@ class Settings(BaseSettings):
             ),
         )
 
+    def waveform_table(self) -> WaveformTable:
+        """The configured waveform classes (P04 D1), validated; one table for both tiers (D6).
+
+        Start-up check (N-B2): the top class must hold the fence range limit plus the gate
+        half-length, or a pass at the fence edge would have no waveform.
+        """
+        try:
+            limits_km = [float(text) for text in self.waveform_class_limits_km.split(",")]
+        except ValueError as error:
+            raise WaveformTableInvalid(
+                "class_limits_km", "must be comma-separated numbers"
+            ) from error
+        gate_m = self.waveform_gate_half_length_km * M_PER_KM
+        table = table_from_limits(
+            [km * M_PER_KM for km in limits_km],
+            gate_m,
+            self.waveform_pulse_width_us,
+            self.waveform_recovery_us,
+            self.waveform_max_duty,
+        )
+        fence_km = self.fence_range_max_km
+        if fence_km is not None and table.r_max_m < fence_km * M_PER_KM + gate_m:
+            raise WaveformTableInvalid(
+                "class_limits_km", "the top class must hold the fence range limit plus the gate"
+            )
+        return table
+
+    def tier2_config(self) -> Tier2Config:
+        """The configured Tier 2 limits as a validated domain value (N-C1).
+
+        Start-up check (DEC-026 rule 7): the largest waveform-class dwell, at the candidate pulse
+        count (ASSUMPTION: confirm and tracker looks use no more pulses), plus the guard must be
+        placeable, or the configuration is refused here and not frame by frame.
+        """
+        config = Tier2Config(
+            frame_us=self.frame_us,
+            search_min_share=self.tier2_search_min_share,
+            switch_guard_us=self.tier2_switch_guard_us,
+            age_promote=self.tier2_age_promote,
+            max_rx_per_frame=self.tier2_max_rx_per_frame,
+            max_spill_per_frame=self.tier2_max_spill_per_frame,
+        )
+        check_placeable(
+            config, largest_dwell_us(self.tier1_candidate_n_pulses, self.waveform_table())
+        )
+        return config
+
     def candidate_policy(self) -> CandidatePolicy:
         """What a pass task takes from the operator: priority, revisit and pulses; the dwell is
-        sized at R_max of each pass (DEC-023, N6) because no waveform table exists before P04."""
+        sized at R_max of each pass from the waveform table (DEC-023, N6, P04 D6)."""
         return CandidatePolicy(
             priority=self.tier1_candidate_priority,
             revisit_us=self.tier1_candidate_revisit_s * US_PER_SECOND,
             n_pulses=self.tier1_candidate_n_pulses,
+            waveforms=self.waveform_table(),
         )
 
     def _mysql_url(self, scheme: str) -> str:

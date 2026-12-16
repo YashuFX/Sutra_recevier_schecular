@@ -122,3 +122,10 @@ def test_a_malformed_task_is_refused(change: dict[str, float]) -> None:
     }
     with pytest.raises(InvariantError):
         Tier1Task(**{**fields, **change})  # type: ignore[arg-type]  # the dict is the point
+
+
+def test_a_dwell_above_the_revisit_is_refused_not_hidden_as_a_tx_budget_wait() -> None:
+    """P04 D9: occupancy 1.0001 is not executable; equal dwell and revisit (occupancy 1) is."""
+    with pytest.raises(InvariantError, match="revisit_us"):
+        Tier1Task(1, 0.5, 10, 20, dwell_us=REVISIT_US + 1, revisit_us=REVISIT_US)
+    assert Tier1Task(1, 0.5, 10, 20, REVISIT_US, REVISIT_US).dwell_us == REVISIT_US

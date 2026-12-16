@@ -7,7 +7,8 @@ through `plan_cycle` and asserts the GT_CORE values. T1-03 and T1-04 test the bu
 given dwells: T1-03 (2000 us dwell, 100 ms revisit) is not a realistic track, and 133300 us is a
 given input, not a dwell derived from range (DEC-023). Part 2 is the end-to-end line: the ISS
 element set of GT_PHYSICS (T4) through the configured site and fence (`Settings.radar_site()`),
-`find_passes`, `tasks_from_passes` (dwell sized at R_max of the pass) and `plan_cycle`.
+`find_passes`, `tasks_from_passes` (dwell from the waveform table at R_max + the gate, P04 D6)
+and `plan_cycle`.
 The expected values are copied from loop_dev_plan/golden_tests/GT_CORE.md and GT_PHYSICS.md; the
 script lives in `scripts/` because ruff T20 bans `print` elsewhere (RULES R3.2). `-I` keeps the
 working directory off sys.path, so the TLE text is read from tests/fixtures/tle next to this script.

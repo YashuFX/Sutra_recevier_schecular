@@ -8,13 +8,16 @@ import pytest
 from tests.fixtures.orbits import orbit_of
 from tests.fixtures.passes import SUTRA_RADAR, search
 from tests.fixtures.timetext import iso_to_us
+from tests.fixtures.waveforms import DEFAULT_TABLE
 from tests.golden.tier1_fixture import GT_CONFIG, NOW_US
 
 from srs.domain.errors import InvariantError
+from srs.domain.orbit.errors import RangeBeyondTable
 from srs.domain.orbit.pass_finder import PassSearch, PassWindow, RejectedPass, RejectionReason
+from srs.domain.orbit.waveform import dwell_us, look_waveform
 from srs.domain.tier1.candidates import (
     CandidatePolicy,
-    minimum_dwell_us,
+    table_dwell_us,
     task_id_of,
     tasks_from_passes,
 )
@@ -22,7 +25,7 @@ from srs.domain.tier1.config import Priority
 from srs.domain.tier1.cycle import CycleInput, plan_cycle
 from srs.domain.time.units import US_PER_SECOND
 
-POLICY = CandidatePolicy(Priority.NORMAL, revisit_us=1_000_000, n_pulses=10)
+POLICY = CandidatePolicy(Priority.NORMAL, 1_000_000, 10, DEFAULT_TABLE)
 NORAD = 25544
 
 
@@ -101,24 +104,53 @@ def test_a_pass_still_in_view_at_the_window_end_keeps_the_window_end_as_its_end(
     assert result.admitted == (task,)  # holds its budget; the next cycle re-searches
 
 
-def test_default_dwell_is_sized_at_r_max_of_the_pass_dec_023() -> None:
+def test_default_dwell_is_the_table_dwell_at_r_max_plus_the_gate_d6() -> None:
     far_edge = window(NOW_US, NOW_US + 100 * US_PER_SECOND, 1_489_045.0, 900_481.0)
     (task,) = tasks_from_passes(NORAD, PassSearch((far_edge,), ()), NOW_US, POLICY, GT_CONFIG)
-    assert task.dwell_us == 10 * 9_934  # ceil(2 x 1489.045 km / c) = ceil(9933.98) us
-    assert minimum_dwell_us(10, 2_000_000.0) == 133_430  # the fence-wide worst case, N6
+    # 1489.045 km + the 20 km gate = 1509.045 km: past the 1500 km limit, so the 1750 km class
+    # (PRI ceil(2 x 1750 km / c) = 11675 us), never a 1500 km class (N-B2).
+    assert task.dwell_us == 10 * 11_675
     nearer = window(NOW_US, NOW_US + 100 * US_PER_SECOND, 900_481.0, 440_929.0)
     (small,) = tasks_from_passes(NORAD, PassSearch((nearer,), ()), NOW_US, POLICY, GT_CONFIG)
-    assert small.dwell_us == 10 * 6_008  # sized per pass
+    assert small.dwell_us == 10 * 6_672  # 920.481 km: the 1000 km class
     assert small.dwell_us < task.dwell_us
+    fence_edge = window(NOW_US, NOW_US + 100 * US_PER_SECOND, 2_000_000.0, 1_000_000.0)
+    (top,) = tasks_from_passes(NORAD, PassSearch((fence_edge,), ()), NOW_US, POLICY, GT_CONFIG)
+    assert top.dwell_us == 10 * 13_476  # 2000 km + 20 km: the top class reaches the gate
 
 
-def test_a_given_dwell_below_the_dec_023_minimum_is_refused_and_a_longer_one_is_kept() -> None:
+@pytest.mark.parametrize(
+    ("r_km", "expected_dwell_us"),
+    [(500.0, 50_040), (1000.0, 83_400), (1489.045, 116_750), (2000.0, 134_760)],
+)
+def test_tier_1_charge_equals_the_tier_2_look_dwell_from_the_one_function_n_b4(
+    r_km: float, expected_dwell_us: int
+) -> None:
+    """N-B4: a pass whose farthest point is R, charged by Tier 1, and a look at the same range."""
+    edge = window(NOW_US, NOW_US + 100 * US_PER_SECOND, r_km * 1000.0, 400_000.0)
+    (task,) = tasks_from_passes(NORAD, PassSearch((edge,), ()), NOW_US, POLICY, GT_CONFIG)
+    waveform_id, look_dwell = look_waveform(r_km * 1000.0, 400_000.0, 10, DEFAULT_TABLE)
+    assert task.dwell_us == look_dwell == expected_dwell_us
+    assert (
+        look_dwell
+        == dwell_us(waveform_id, 10, DEFAULT_TABLE)
+        == table_dwell_us(edge, 10, DEFAULT_TABLE)
+    )
+
+
+def test_a_pass_beyond_the_top_class_is_refused_with_a_typed_error() -> None:
+    beyond = window(NOW_US, NOW_US + 100 * US_PER_SECOND, 2_030_000.0, 1_000_000.0)
+    with pytest.raises(RangeBeyondTable):
+        tasks_from_passes(NORAD, PassSearch((beyond,), ()), NOW_US, POLICY, GT_CONFIG)
+
+
+def test_a_given_dwell_below_the_table_dwell_is_refused_and_a_longer_one_is_kept() -> None:
     far = window(NOW_US, NOW_US + 100 * US_PER_SECOND, 2_000_000.0, 1_000_000.0)
     one = PassSearch((far,), ())
-    short = CandidatePolicy(Priority.NORMAL, 1_000_000, 10, dwell_us=133_300)  # the T1-04 input
-    with pytest.raises(InvariantError, match="DEC-023"):
+    short = CandidatePolicy(Priority.NORMAL, 1_000_000, 10, DEFAULT_TABLE, dwell_us=133_300)
+    with pytest.raises(InvariantError, match="DEC-023"):  # the T1-04 input is below 134 760
         tasks_from_passes(NORAD, one, NOW_US, short, GT_CONFIG)
-    longer = CandidatePolicy(Priority.NORMAL, 1_000_000, 10, dwell_us=140_000)
+    longer = CandidatePolicy(Priority.NORMAL, 1_000_000, 10, DEFAULT_TABLE, dwell_us=140_000)
     assert tasks_from_passes(NORAD, one, NOW_US, longer, GT_CONFIG)[0].dwell_us == 140_000
 
 
@@ -126,13 +158,30 @@ def test_a_given_dwell_below_the_dec_023_minimum_is_refused_and_a_longer_one_is_
     "kwargs", [{"revisit_us": 0}, {"n_pulses": 0}, {"dwell_us": 0}, {"dwell_us": -1}]
 )
 def test_policy_refuses_non_positive_values(kwargs: dict[str, int]) -> None:
-    base = {"priority": Priority.NORMAL, "revisit_us": 1, "n_pulses": 1}
+    base = {"priority": Priority.NORMAL, "revisit_us": 1, "n_pulses": 1, "waveforms": DEFAULT_TABLE}
     with pytest.raises(InvariantError):
         CandidatePolicy(**{**base, **kwargs})  # type: ignore[arg-type]  # keyword dict of ints
 
 
+def test_a_given_dwell_above_the_revisit_is_a_config_error_d9() -> None:
+    with pytest.raises(InvariantError, match="revisit_us"):
+        CandidatePolicy(
+            Priority.NORMAL,
+            revisit_us=100_000,
+            n_pulses=10,
+            waveforms=DEFAULT_TABLE,
+            dwell_us=133_430,
+        )
+    kept = CandidatePolicy(
+        Priority.NORMAL, revisit_us=133_430, n_pulses=10, waveforms=DEFAULT_TABLE, dwell_us=133_430
+    )
+    assert kept.dwell_us == kept.revisit_us
+
+
 def test_a_last_seen_object_gets_a_revisit_urgency_term() -> None:
-    seen = CandidatePolicy(Priority.NORMAL, 1_000_000, 10, last_seen_us=NOW_US - 500_000)
+    seen = CandidatePolicy(
+        Priority.NORMAL, 1_000_000, 10, DEFAULT_TABLE, last_seen_us=NOW_US - 500_000
+    )
     one = PassSearch((window(NOW_US + 60 * US_PER_SECOND, NOW_US + 200 * US_PER_SECOND),), ())
     fresh = tasks_from_passes(NORAD, one, NOW_US, POLICY, GT_CONFIG)[0]
     stale = tasks_from_passes(NORAD, one, NOW_US, seen, GT_CONFIG)[0]
@@ -146,7 +195,9 @@ def test_real_iss_pass_through_the_sutra_fence_becomes_one_admitted_task() -> No
     (task,) = tasks_from_passes(NORAD, found, now, POLICY, GT_CONFIG)
     assert abs(task.need_us - iso_to_us("2014-01-21T03:44:01.829Z")) <= 10_000
     assert abs(task.end_us - iso_to_us("2014-01-21T03:45:33.774Z")) <= 10_000
-    assert task.dwell_us == 10 * 9_934  # R_max 1489.045 km (PHY-13 entry), the larger edge
+    assert (
+        task.dwell_us == 10 * 11_675
+    )  # R_max 1489.045 km (PHY-13 entry) + 20 km gate: 1750 km class
     result = plan_cycle(CycleInput(GT_CONFIG, (task,)), now)
     assert [w.reason.value for w in result.waiting] == ["NOT_DUE"]  # AOS is 241 s away
     later = plan_cycle(CycleInput(GT_CONFIG, (task,)), now + 200 * US_PER_SECOND)

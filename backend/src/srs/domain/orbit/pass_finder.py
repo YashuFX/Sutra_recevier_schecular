@@ -20,6 +20,15 @@ so its real length is unknown and it is never rejected as `SHORT_PASS`. The wind
 sampled too, so a pass whose AOS lies in the last coarse step is not missed (Samay R1-F04).
 `aos_range_m` / `los_range_m` carry the range at the two edges (P03 N5): range is convex over one
 pass, so the larger of the two is the pass's R_max, the input a dwell needs (DEC-023).
+
+A window can hide an out-of-fence gap shorter than the coarse step (Physics F-04, D2: a 1.6 s
+graze above el_max was merged in the P02 sweep). The window is where to look, not a promise that
+every instant of it is inside: the look builder re-checks the fence at each look's mid-dwell with
+`look_in_fence` (`look_check.py`) and defers a look outside it as `OUT_OF_FENCE`.
+
+`tca_us` is the minimum **off-boresight** angle, not the closest approach (Physics F-05): a rule
+that needs the nearest range (SNR, revisit) calls `min_range_us`, which can lie at an edge of the
+window (PHY-14: the AOS edge, 440.929 km; PHY-13: the LOS edge, 900.481 km).
 """
 
 from __future__ import annotations
@@ -192,6 +201,20 @@ def _refine(sample: SampleFn, radar: RadarSite, scan: _Scan, run: tuple[int, int
         starts_in_view=first == 0,
         ends_in_view=last == grid.size - 1,
     )
+
+
+def min_range_us(sample: SampleFn, window: PassWindow) -> int:
+    """The instant of minimum range inside the window, to `TCA_RESOLUTION_US` (D4, N-C6).
+
+    Range is convex over one pass, so the minimum is one point of a unimodal curve, found with
+    the same search as the TCA; it is an edge of the window when the range only falls or only
+    rises across the fence (PHY-14 AOS, PHY-13 LOS). Never read `PassWindow.tca_us` for this.
+    """
+
+    def range_at(times_us: TimesUs) -> FloatArray:
+        return sample(times_us).range_m
+
+    return minimum_in_bracket(range_at, window.aos_us, window.los_us)
 
 
 def find_passes(sample: SampleFn, radar: RadarSite, start_us: int, end_us: int) -> PassSearch:

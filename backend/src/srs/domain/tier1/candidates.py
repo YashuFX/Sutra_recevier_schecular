@@ -12,12 +12,15 @@ the worst-SNR edge (1100-2000 km, N8).
 - `PassWindow.tca_us` is the minimum off-boresight angle, not the closest approach (Physics F-05):
   nothing here ranks by it.
 
-**Dwell (N6, DEC-023).** A dwell is `n_pulses x pri_us` with `pri_us >= ceil(2 R_max / c)`. With
-no `policy.dwell_us` the task dwell is **sized at R_max of its pass**:
-`n_pulses x echo_delay_whole_us(window.max_range_m)` (fence-wide worst case 10 x 13343 = 133430 us
-at 2000 km). A given `policy.dwell_us` shorter than that is refused (`InvariantError`): a dwell
-that loses the last echo of the farthest target must not be planned. The golden 133300 us dwells
-are inputs of T1-04 only. The waveform table (PRI per range class) arrives in P04 (Q-board).
+**Dwell (N6, DEC-023, P04 D6).** The dwell comes from the waveform table, the same function
+Tier 2 places its looks with (`domain.orbit.waveform`): with no `policy.dwell_us` the task is
+charged **at R_max of its pass**, `dwell_us(select_waveform(R_max + gate half-length), n_pulses)`,
+i.e. `n_pulses x PRI` of the smallest class that holds the farthest point of the pass plus the
+receive gate (N-B2). A class is a range window, so the charge is at least n x ceil(2 R_max / c)
+(10 x 13343 = 133430 us at 2000 km with a class that ends there) and up to one class width more
+(P3-N14: class granularity costs capacity). A given `policy.dwell_us` shorter than the table dwell
+is refused (`InvariantError`): a dwell that loses the last echo of the farthest target must not be
+planned. The golden 133300 us dwells are inputs of T1-04 only.
 
 **Task id.** The first 63 bits of `sha256("{norad_id}:{aos_us}")`: deterministic, positive, and it
 fits a signed bigint. ASSUMPTION: a pass already in view has its AOS at the search-window edge, so
@@ -32,7 +35,7 @@ from dataclasses import dataclass
 
 from srs.domain.errors import InvariantError
 from srs.domain.orbit.pass_finder import PassSearch, PassWindow
-from srs.domain.orbit.radar import echo_delay_whole_us
+from srs.domain.orbit.waveform import WaveformTable, look_waveform
 from srs.domain.tier1.config import Priority, Tier1Config
 from srs.domain.tier1.score import ScoreInputs, score_task
 from srs.domain.tier1.task import Tier1Task
@@ -51,13 +54,14 @@ def task_id_of(norad_id: int, aos_us: int) -> int:
 class CandidatePolicy:
     """What a pass task takes from the operator, not from the pass.
 
-    `dwell_us` None means "sized at R_max of the pass" (N6). `last_seen_us` None is a fresh
-    object (revisit urgency 0, N3).
+    `dwell_us` None means "sized at R_max of the pass from `waveforms`" (N6, D6). `last_seen_us`
+    None is a fresh object (revisit urgency 0, N3).
     """
 
     priority: Priority
     revisit_us: int
     n_pulses: int
+    waveforms: WaveformTable
     dwell_us: int | None = None
     mission_importance: float | None = None
     last_seen_us: int | None = None
@@ -67,20 +71,22 @@ class CandidatePolicy:
             raise InvariantError("policy", "revisit_us and n_pulses must be > 0")
         if self.dwell_us is not None and self.dwell_us <= 0:
             raise InvariantError("dwell_us", "must be > 0")
+        if self.dwell_us is not None and self.dwell_us > self.revisit_us:
+            raise InvariantError("dwell_us", "must not exceed revisit_us (P04 D9)")
 
 
-def minimum_dwell_us(n_pulses: int, max_range_m: float) -> int:
-    """DEC-023: n_pulses x ceil(2 R_max / c), the shortest dwell that keeps the last echo."""
-    return n_pulses * echo_delay_whole_us(max_range_m)
+def table_dwell_us(window: PassWindow, n_pulses: int, waveforms: WaveformTable) -> int:
+    """The dwell Tier 1 charges for a pass: the waveform table at R_max + the gate (P04 D6)."""
+    return look_waveform(window.aos_range_m, window.los_range_m, n_pulses, waveforms)[1]
 
 
 def _dwell_us(policy: CandidatePolicy, window: PassWindow) -> int:
-    floor_us = minimum_dwell_us(policy.n_pulses, window.max_range_m)
+    floor_us = table_dwell_us(window, policy.n_pulses, policy.waveforms)
     if policy.dwell_us is None:
         return floor_us
     if policy.dwell_us < floor_us:
         raise InvariantError(
-            "dwell_us", f"{policy.dwell_us} us is below the DEC-023 minimum {floor_us} us"
+            "dwell_us", f"{policy.dwell_us} us is below the DEC-023 table dwell {floor_us} us"
         )
     return policy.dwell_us
 
