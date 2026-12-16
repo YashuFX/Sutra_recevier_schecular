@@ -12,44 +12,26 @@ import random
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from tests.golden.tier2_fixture import GT_T2_CONFIG
+from tests.unit.domain.tier2.pack_support import (
+    CFG,
+    LONG_US,
+    C,
+    F,
+    G,
+    demand,
+    demand_strategy,
+    in_frame_non_search_us,
+    offsets,
+    reasons,
+    search,
+    track,
+    valid,
+)
 
 from srs.domain.tier2.config import Tier2Config
 from srs.domain.tier2.errors import PackInputInvalid, PackInvariantError
-from srs.domain.tier2.model import DeferReason, FramePack, LookClass, LookDemand
+from srs.domain.tier2.model import DeferReason, LookClass, LookDemand
 from srs.domain.tier2.pack import _Walk, first_offset_us, pack_frame
-
-CFG = GT_T2_CONFIG
-F, G, C = 100_000, 100, 80_000
-LONG_US = 133_430  # 10 x PRI 13343: the 2000 km class (DEC-023)
-
-
-def demand(
-    look_id: int,
-    cls: LookClass,
-    dwell_us: int,
-    deadline: int | None = 5,
-    n_rx: int = 1,
-    age: int = 0,
-) -> LookDemand:
-    return LookDemand(look_id, look_id, cls, dwell_us, deadline, n_rx, age)
-
-
-def track(look_id: int, dwell_us: int, deadline: int | None = 5, **kw: int) -> LookDemand:
-    return demand(look_id, LookClass.TRACK, dwell_us, deadline, **kw)
-
-
-def search(look_id: int, dwell_us: int) -> LookDemand:
-    return demand(look_id, LookClass.SEARCH, dwell_us, None)
-
-
-def offsets(pack: FramePack) -> dict[int, int]:
-    return {p.look_id: p.offset_us for p in pack.placed}
-
-
-def reasons(pack: FramePack) -> dict[int, DeferReason]:
-    return {d.look_id: d.reason for d in pack.deferred}
-
 
 # ---- D7 (DEC-026 worked case): the long look goes after the search share -----------------------
 
@@ -251,16 +233,16 @@ def test_edf_then_older_then_id_and_dated_before_undated() -> None:
 
 def test_an_aged_search_look_sorts_ahead_but_stays_a_search_look() -> None:
     fresh = demand(1, LookClass.SEARCH, 20_000, None)
-    aged = demand(1, LookClass.SEARCH, 20_000, None, age=6)  # promoted to track rank
-    others = [track(2, 30_000, 2), demand(3, LookClass.CUED, 20_000, 4)]
+    aged = demand(1, LookClass.SEARCH, 20_000, None, age=3)  # cued rank, below `starve_age`
+    others = [track(2, 30_000, 2), demand(3, LookClass.CUED, 20_000, None)]
     assert [p.look_id for p in pack_frame(0, [fresh, *others], 0, CFG).placed] == [2, 3, 1]
     pack = pack_frame(0, [aged, *others], 0, CFG)
-    assert [p.look_id for p in pack.placed] == [2, 1, 3]  # ahead of the cued look
+    assert [p.look_id for p in pack.placed] == [2, 1, 3]  # rank cued, older: ahead of the cued look
     assert in_frame_non_search_us(pack) == 50_000  # it is still search: not in the share
-    huge = demand(1, LookClass.SEARCH, 99_900, None, age=60)
+    huge = demand(1, LookClass.SEARCH, 99_900, None, age=3)
     again = pack_frame(0, [huge, track(2, 1_000, None)], 0, CFG)
-    assert [p.look_id for p in again.placed] == [1]  # it never spills or takes the spill slot
-    assert reasons(again) == {2: DeferReason.NO_ROOM}
+    assert [p.look_id for p in again.placed] == [2]  # undated track first; the search look is cued
+    assert reasons(again) == {1: DeferReason.NO_ROOM}
 
 
 def test_a_broken_invariant_is_a_typed_defect_not_a_deferral() -> None:
@@ -277,40 +259,6 @@ def test_a_broken_invariant_is_a_typed_defect_not_a_deferral() -> None:
 
 
 # ---- properties --------------------------------------------------------------------------------
-
-
-def in_frame_non_search_us(pack: FramePack, config: Tier2Config = CFG) -> int:
-    """Rule 1: the carry-in plus the in-frame part of every non-search look."""
-    inside = sum(
-        min(p.end_us, config.frame_us) - p.offset_us
-        for p in pack.placed
-        if p.cls is not LookClass.SEARCH
-    )
-    return pack.carry_in_us + inside
-
-
-demand_strategy = st.builds(
-    LookDemand,
-    look_id=st.integers(min_value=1, max_value=10_000),
-    task_id=st.integers(min_value=1, max_value=10_000),
-    cls=st.sampled_from(list(LookClass)),
-    dwell_us=st.integers(min_value=1_000, max_value=159_000),
-    deadline_frame=st.one_of(st.none(), st.integers(min_value=1, max_value=50)),
-    n_rx=st.integers(min_value=0, max_value=20),
-    age=st.integers(min_value=0, max_value=12),
-)
-
-
-def valid(demands: list[LookDemand]) -> list[LookDemand]:
-    """Unique ids and dwells the placeable limit allows (the generator may break either)."""
-    seen: dict[int, LookDemand] = {d.look_id: d for d in demands}
-    return [
-        d
-        for d in seen.values()
-        if (d.dwell_us <= F - G if d.cls is LookClass.SEARCH else d.dwell_us + G <= 2 * C)
-    ]
-
-
 @settings(max_examples=300, deadline=None)
 @given(
     demands=st.lists(demand_strategy, max_size=25),
