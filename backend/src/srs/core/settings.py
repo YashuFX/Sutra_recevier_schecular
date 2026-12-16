@@ -26,6 +26,7 @@ from srs.domain.compiler.config import (
 from srs.domain.orbit.beam import BeamConfig
 from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.errors import WaveformTableInvalid
+from srs.domain.orbit.search import SearchConfig
 from srs.domain.orbit.site import DEFAULT_T_MIN_S, Fence, RadarSite, Site
 from srs.domain.orbit.waveform import WaveformTable, largest_dwell_us, table_from_limits
 from srs.domain.tier1.candidates import CandidatePolicy
@@ -120,6 +121,10 @@ DEFAULT_TIER2_MAX_SPILL_PER_FRAME = 1
 # hardware question Q-board: ASSUMPTION absolute az / el, and CONFIRM 0 / TRACK 1 / CUED 2 /
 # SEARCH 3 (ICD-02's class 1 is TRACK). `max_rx_per_frame` is read from the Tier 2 key.
 DEFAULT_COMPILER_POINTING_FRAME = "ABSOLUTE_AZEL"
+# Search looks (P05 D3, ARCHITECTURE section 8). ASSUMPTIONs: the candidate pulse count (DEC-023)
+# and a minimum of one pulse; the pulse count actually used is capped by the frame (F - g).
+DEFAULT_SEARCH_PULSES = 10
+DEFAULT_SEARCH_MIN_PULSES = 1
 M_PER_KM = 1000.0
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
@@ -195,6 +200,9 @@ class Settings(BaseSettings):
     waveform_pulse_width_us: int = DEFAULT_WAVEFORM_PULSE_WIDTH_US
     waveform_recovery_us: int = DEFAULT_WAVEFORM_RECOVERY_US
     waveform_max_duty: float = DEFAULT_WAVEFORM_MAX_DUTY
+
+    search_pulses: int = DEFAULT_SEARCH_PULSES
+    search_min_pulses: int = DEFAULT_SEARCH_MIN_PULSES
 
     compiler_pointing_frame: str = DEFAULT_COMPILER_POINTING_FRAME
     compiler_class_confirm: int = DEFAULT_ICD_CLASS[LookClass.CONFIRM]
@@ -336,6 +344,15 @@ class Settings(BaseSettings):
             config, largest_dwell_us(self.tier1_candidate_n_pulses, self.waveform_table())
         )
         return config
+
+    def search_config(self) -> SearchConfig:
+        """The configured search-look sizing (P05 D3); invalid values are refused here."""
+        return SearchConfig(
+            frame_us=self.frame_us,
+            switch_guard_us=self.tier2_switch_guard_us,
+            search_pulses=self.search_pulses,
+            search_min_pulses=self.search_min_pulses,
+        )
 
     def compiler_config(self) -> CompilerConfig:
         """The configured compiler inputs as a validated domain value (P05 D6, D11).

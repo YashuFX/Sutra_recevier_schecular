@@ -11,8 +11,10 @@ bytes and sha256. Per look, in time order (the spill look last):
    of its frame) is legal and compiles into its own frame's plan;
 3. pointing at the **whole-dwell** mid-instant (PHY-25), `round(x * 1000)` mdeg;
 4. the 7-beam rx cluster in true-angle space about that direction (D1, D7);
-5. the range gate `[floor(R_mid - h), ceil(R_mid + h)]` about the mid-dwell range (DEC-029 rule 3;
-   the DEGRADED `GATE_TOO_SHORT` test and the class-window check on the gate end are D15, S3);
+5. the range gate `[floor(R_mid - h), ceil(R_mid + h)]` about the mid-dwell range, never widened
+   by the range walk (DEC-029 rule 3); `gate_start_m >=` blind range and `gate_end_m <=` the class
+   `r_max_m` are typed errors (D14, D15), and the cue evaluation adds the DEGRADED
+   `GATE_TOO_SHORT` when k sigma + |rho_dot| D / 2 > h;
 6. wire ids (DEC-028): `look_id` from (frame, order), `task_id` tag, the original class byte.
 """
 
@@ -30,10 +32,12 @@ from srs.domain.icd.frame_plan import frame_plan_digest
 from srs.domain.icd.messages import FramePlanBody, PlanLook
 from srs.domain.orbit import radar as radar_geometry
 from srs.domain.orbit.beam import coverage_radius_deg
-from srs.domain.orbit.cue import evaluate_cue
+from srs.domain.orbit.cue import CueEvaluation, GateWindow, evaluate_cue
+from srs.domain.orbit.errors import GateBeyondClass, GateInBlindRange
 from srs.domain.orbit.look_check import refuse_look
 from srs.domain.orbit.ports import propagator_sampler
 from srs.domain.orbit.radar import Pointing
+from srs.domain.orbit.waveform import check_gate
 from srs.domain.orbit.waveform import dwell_us as table_dwell_us
 from srs.domain.tier2.model import FramePack, PlacedLook
 
@@ -72,12 +76,37 @@ def _refuse_if_unbuildable(
         raise LookRefused(placed.look_id, refusal)
 
 
-def _gate_m(spec: LookSpec, pointing: Pointing, cfg: CompilerConfig) -> tuple[int, int]:
-    """The ICD range gate about the mid-dwell range; the spec may narrow or widen the table's."""
-    half_m = cfg.waveforms.gate_half_length_m
+def _gate_half_m(spec: LookSpec, cfg: CompilerConfig) -> float:
+    """The gate half-length h: the table's (ICD-02 +-20 km) unless the spec narrows or widens it."""
     if spec.gate_half_length_m is not None:
-        half_m = spec.gate_half_length_m
-    return geometry.range_gate_m(pointing.range_m, half_m)
+        return spec.gate_half_length_m
+    return cfg.waveforms.gate_half_length_m
+
+
+def _checked_gate_m(
+    placed: PlacedLook, spec: LookSpec, pointing: Pointing, cfg: CompilerConfig
+) -> tuple[int, int]:
+    """The ICD gate about the mid-dwell range; both class invariants hold or a typed error."""
+    gate_start_m, gate_end_m = geometry.range_gate_m(pointing.range_m, _gate_half_m(spec, cfg))
+    try:
+        check_gate(spec.waveform_id, gate_start_m, gate_end_m, cfg.waveforms)
+    except (GateInBlindRange, GateBeyondClass) as error:
+        field = "gate_start_m" if isinstance(error, GateInBlindRange) else "gate_end_m"
+        raise CompileInputInvalid(placed.look_id, field, str(error)) from error
+    return gate_start_m, gate_end_m
+
+
+def _cue_of(
+    spec: LookSpec, pointing: Pointing, dwell_us: int, cfg: CompilerConfig
+) -> CueEvaluation:
+    return evaluate_cue(
+        cfg.cue_model,
+        spec.target.orbit.epoch_us,
+        pointing.t_us,
+        pointing.range_m,
+        coverage_radius_deg(cfg.beam),
+        GateWindow(_gate_half_m(spec, cfg), pointing.range_rate_mps, dwell_us),
+    )
 
 
 def _compile_look(
@@ -97,7 +126,7 @@ def _compile_look(
         target.propagator, target.orbit, target.site, t_start_us, placed.dwell_us
     )
     az_mdeg, el_mdeg = geometry.pointing_mdeg(pointing)
-    gate_start_m, gate_end_m = _gate_m(spec, pointing, cfg)
+    gate_start_m, gate_end_m = _checked_gate_m(placed, spec, pointing, cfg)
     wire = PlanLook(
         look_id=wire_look_id(frame_id, order),
         task_id=wire_task_id(placed.task_id, placed.cls, placed.look_id),
@@ -111,14 +140,7 @@ def _compile_look(
         gate_end_m=gate_end_m,
         rx=cluster.rx_cluster(pointing.azimuth_deg, pointing.elevation_deg, cfg.beam, placed.n_rx),
     )
-    cue = evaluate_cue(
-        cfg.cue_model,
-        target.orbit.epoch_us,
-        pointing.t_us,
-        pointing.range_m,
-        coverage_radius_deg(cfg.beam),
-    )
-    return CompiledLook(placed.look_id, wire, cue)
+    return CompiledLook(placed.look_id, wire, _cue_of(spec, pointing, placed.dwell_us, cfg))
 
 
 def compile_frame(
