@@ -6,7 +6,9 @@ Run: uv run python -I scripts/demo_p04_tier2.py     (exit 0 only if every golden
 2. The DEC-026 worked case over 3 frames: a 133 430 us look (10 x PRI 13 343, the 2000 km
    class) and a 20 000 us search look every frame; offsets, spill_out and carry_in, and the
    second long look deferred `SEARCH_SHARE` in frame k+1 and launched in frame k+2.
-3. T2-03: a search look deferred 3 frames running is ranked cued in frame 4.
+3. T2-03: a search look deferred 3 frames running is ranked cued in frame 4; and the DEC-027a
+   no-starvation guard: a 66 720 us search look behind one 33 360 us track look per frame is
+   placed at wait 6 (P04-R1-F01 case A).
 4. T2-07: the T2-01 inputs shuffled give one sha256.
 The expected values are copied from loop_dev_plan/golden_tests/GT_CORE.md and DEC-026. The
 script lives in `scripts/` because ruff T20 bans `print` elsewhere (RULES R3.2).
@@ -161,6 +163,22 @@ def demo_t2_03() -> None:
     )
 
 
+def demo_starvation_guard() -> None:
+    print("DEC-027a guard: search 66 720 us behind one 33 360 us track look per frame (case A)")
+    carry = 0
+    queue: tuple[LookDemand, ...] = (look(1, LookClass.SEARCH, 66_720, None),)
+    placed_at = None
+    for frame in range(12):
+        offered = (*queue, look(100 + frame, LookClass.TRACK, 33_360, frame))
+        pack = pack_frame(frame, offered, carry, CONFIG)
+        if any(p.look_id == 1 for p in pack.placed):
+            placed_at = (frame, next(p.offset_us for p in pack.placed if p.look_id == 1))
+            break
+        queue, carry = next_ages(pack, offered), next_carry_in_us(pack)
+    print(f"  placed at (wait, offset) = {placed_at}; starve_age {CONFIG.starve_age}")
+    check("placed at wait 6 = starve_age, at offset 0", placed_at == (CONFIG.starve_age, 0))
+
+
 def demo_t2_07(demands: list[LookDemand]) -> None:
     print("T2-07 determinism: the T2-01 inputs in 3 shuffled orders")
     digests = []
@@ -176,6 +194,7 @@ def main() -> int:
     demands = demo_t2_01()
     demo_dec_026()
     demo_t2_03()
+    demo_starvation_guard()
     demo_t2_07(demands)
     print(f"\n{'FAIL: ' + ', '.join(failures) if failures else 'P04 demo: every golden value ok'}")
     return 1 if failures else 0
