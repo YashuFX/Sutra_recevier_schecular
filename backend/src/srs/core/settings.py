@@ -18,6 +18,11 @@ from urllib.parse import quote
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from srs.domain.compiler.config import (
+    DEFAULT_ICD_CLASS,
+    CompilerConfig,
+    pointing_frame_of,
+)
 from srs.domain.orbit.beam import BeamConfig
 from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.errors import WaveformTableInvalid
@@ -27,6 +32,7 @@ from srs.domain.tier1.candidates import CandidatePolicy
 from srs.domain.tier1.capacity import Budget, cap_from_decimal
 from srs.domain.tier1.config import Priority, PriorityValues, Tier1Config, Weights
 from srs.domain.tier2.config import Tier2Config, check_placeable
+from srs.domain.tier2.model import LookClass
 from srs.domain.time.units import SECONDS_PER_DAY, US_PER_SECOND
 
 DEFAULT_MYSQL_PORT = 3306  # the in-network port of the db container, not the host mapping
@@ -110,6 +116,10 @@ DEFAULT_TIER2_SWITCH_GUARD_US = 100
 DEFAULT_TIER2_AGE_PROMOTE = 3
 DEFAULT_TIER2_MAX_RX_PER_FRAME = 140
 DEFAULT_TIER2_MAX_SPILL_PER_FRAME = 1
+# Compiler (P05, DEC-028 / DEC-029). The pointing frame and the class byte numbering are the open
+# hardware question Q-board: ASSUMPTION absolute az / el, and CONFIRM 0 / TRACK 1 / CUED 2 /
+# SEARCH 3 (ICD-02's class 1 is TRACK). `max_rx_per_frame` is read from the Tier 2 key.
+DEFAULT_COMPILER_POINTING_FRAME = "ABSOLUTE_AZEL"
 M_PER_KM = 1000.0
 NONE_TEXT = "none"  # SRS_FENCE_RANGE_MAX_KM=none means no upper range limit
 
@@ -185,6 +195,12 @@ class Settings(BaseSettings):
     waveform_pulse_width_us: int = DEFAULT_WAVEFORM_PULSE_WIDTH_US
     waveform_recovery_us: int = DEFAULT_WAVEFORM_RECOVERY_US
     waveform_max_duty: float = DEFAULT_WAVEFORM_MAX_DUTY
+
+    compiler_pointing_frame: str = DEFAULT_COMPILER_POINTING_FRAME
+    compiler_class_confirm: int = DEFAULT_ICD_CLASS[LookClass.CONFIRM]
+    compiler_class_track: int = DEFAULT_ICD_CLASS[LookClass.TRACK]
+    compiler_class_cued: int = DEFAULT_ICD_CLASS[LookClass.CUED]
+    compiler_class_search: int = DEFAULT_ICD_CLASS[LookClass.SEARCH]
 
     redis_host: str = "localhost"
     redis_port: int = DEFAULT_REDIS_PORT
@@ -320,6 +336,27 @@ class Settings(BaseSettings):
             config, largest_dwell_us(self.tier1_candidate_n_pulses, self.waveform_table())
         )
         return config
+
+    def compiler_config(self) -> CompilerConfig:
+        """The configured compiler inputs as a validated domain value (P05 D6, D11).
+
+        Start-up check (DEC-029 rule 4): `max_rx_per_frame` above 256 is refused here, because
+        the wire look_id holds a look's order in 8 bits.
+        """
+        return CompilerConfig(
+            radar_site=self.radar_site(),
+            waveforms=self.waveform_table(),
+            beam=self.beam_config(),
+            cue_model=self.cue_model(),
+            class_bytes={
+                LookClass.CONFIRM: self.compiler_class_confirm,
+                LookClass.TRACK: self.compiler_class_track,
+                LookClass.CUED: self.compiler_class_cued,
+                LookClass.SEARCH: self.compiler_class_search,
+            },
+            max_rx_per_frame=self.tier2_max_rx_per_frame,
+            pointing_frame=pointing_frame_of(self.compiler_pointing_frame),
+        )
 
     def candidate_policy(self) -> CandidatePolicy:
         """What a pass task takes from the operator: priority, revisit and pulses; the dwell is
