@@ -237,19 +237,23 @@ def test_t2_03_reviewer_cases_a_search_look_behind_a_track_stream_waits_starve_a
 
 
 @pytest.mark.parametrize(
-    ("search_us", "confirm_us"), [(40_000, 29_901), (30_000, 34_951)], ids=["cx40k", "cx30k"]
+    ("search_us", "confirm_us"), [(40_000, 29_901), (30_000, 34_881)], ids=["cx40k", "cx30k"]
 )
 def test_t2_03_physics_cx40k_search_look_behind_two_confirm_looks_per_frame(
     search_us: int, confirm_us: int
 ) -> None:
-    """Physics PH01: search 40 000 beside two 29 901 confirm looks (30 000 beside 2 x 34 951) per
-    frame, due one frame after arrival, 10 frames: it waited 10 > 9 before the guard."""
+    """Physics PH01: search 40 000 beside two 29 901 confirm looks (30 000 beside 2 x 34 881) per
+    frame, due one frame after arrival, 10 frames: it waited 10 > 9 before the guard. The confirm
+    dwell 34 881 is the largest that keeps the window load with the search look <= 0.8 and still
+    leaves the three unpairable (30 000 + 2 x (34 881 + 100) + 100 = 100 062 > 99 900)."""
     stream = _per_frame(10, LookClass.CONFIRM, (confirm_us, confirm_us), 1)
     assert search_us + 2 * (confirm_us + G) + G > F - G  # the three never fit in one frame
     result, wait = _stream_run(search_us, stream)
     assert wait <= MAX_WAIT_FRAMES
     assert result.queue == ()
-    assert _max_full_window_load(stream) <= MAX_LOAD  # the stream alone, any 3-frame window
+    with_search = [list(looks) for looks in stream]
+    with_search[0].append(LookDemand(1, 1, LookClass.SEARCH, search_us, None, 1))
+    assert _max_full_window_load(with_search) <= MAX_LOAD  # the search look included (DEC-027)
 
 
 @pytest.mark.parametrize("stream_frames", [5, 15, 40])
