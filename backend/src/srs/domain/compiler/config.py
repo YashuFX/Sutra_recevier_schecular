@@ -17,7 +17,7 @@ from enum import Enum
 from types import MappingProxyType
 
 from srs.domain.compiler.errors import CompilerConfigInvalid
-from srs.domain.icd.frame_plan import U8_MAX
+from srs.domain.icd.wire import U8_MAX
 from srs.domain.orbit.beam import BeamConfig
 from srs.domain.orbit.cue import CueModel
 from srs.domain.orbit.site import RadarSite
