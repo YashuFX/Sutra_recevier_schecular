@@ -1,7 +1,8 @@
 """T2-07: determinism. Golden source: GT_CORE.md (T2-07).
 
-The T2-01 inputs in 3 shuffled orders, in 2 processes (`PYTHONHASHSEED` 0 and 1): the canonical
-JSON sha256 of the `FramePack` is identical in all six runs, and equals the recorded value. The
+The T2-01 inputs in 3 shuffled orders, in this process plus two fresh processes (`PYTHONHASHSEED`
+0 and 1): the canonical JSON sha256 of the `FramePack` is identical in all nine runs, and equals
+the recorded value. The
 recorded hash pins the canonical form (`domain/tier2/canonical.py`): a change needs an ADR. The
 value was also rebuilt by hand from the T2-01 expectations (stdlib JSON text, `python3 -I`).
 """
