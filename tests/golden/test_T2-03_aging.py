@@ -3,15 +3,18 @@
 "One search look deferred `NO_ROOM` in 3 frames running: in frame 4 it is ranked as `cued`; a
 property test: at offered load <= 0.8 no demand waits more than `age_promote` x 3 frames."
 
-**The property** (DEC-027a rule 7): at offered load <= 0.8 averaged over any `age_promote`-frame
-window (search included), no demand waits more than 3 x `age_promote` = 9 frames, for search
+**The property** (DEC-027a rule 7 as restated by DEC-027b): a **burst** property. For arrivals
+over at most 10 consecutive frames (the generator's `max_size=10`) at offered load <= 0.8
+averaged over every `age_promote`-frame window (search included), after which nothing new
+arrives and the queue drains, no demand waits more than 3 x `age_promote` = 9 frames, for search
 dwell 1 000 ... F - g = 99 900 us and non-search dwell 1 000 ... C = 80 000 us (the default
 waveform table's 10-pulse dwells are drawn too), any class, deadline 0 ... 6 frames after arrival
 (a confirm look 1 ... 6). The bound is a budget: 2 x `age_promote` frames of normal aging (a
 search look is a track look at age 6) plus `age_promote` frames for the no-starvation guard's own
 queue. It is asserted by the property, not proven in closed form; the guard's guarantee G (the
-oldest starved look goes at offset 0 when nothing protected stands in front of it) is exact and
-unit-tested.
+oldest starved look goes at offset 0 when nothing protected stands in front of it) is exact, is
+unit-tested and is not limited to bursts. The bound is **not** a steady-state guarantee and does
+not say that a load <= 0.8 or the Tier 1 occupancy cap of 0.70 is schedulable in Tier 2.
 
 **Why the guard exists** (P04-R1-F01 / PH01): without it the load average cannot see
 fragmentation. A look wider than W(1 - L)F/(W - 1) - g = 29 900 us can wait as long as a
@@ -20,14 +23,23 @@ higher-ranked stream lasts although the load is <= 0.8 (a search look of 66 720 
 looks of 29 901 us). Confirm is never promoted, so aging alone cannot help; DEC-027a walks a
 look that is `starve_age` = 2 x `age_promote` frames old ahead of the rest.
 
-**The two exclusions** (DEC-027a rule 8), not covered by the bound:
+**The three exclusions** (DEC-027a rule 8, extended by DEC-027b), not covered by the bound:
 1. A stream of CONFIRM looks each first offered in its own deadline frame (age 0, deadline = k)
    keeps priority: it is protected from the guard (the last chance of its M-of-N window), so a
    look behind it waits as long as that stream leaves no room. Pinned by
-   `test_t2_03_exclusion_...`; the generator never draws a confirm look due in its arrival frame.
+   `test_t2_03_exclusion_a_...`; the generator never draws a confirm look due in its arrival
+   frame.
 2. Non-search long looks (dwell > C), covered by the launch-aware property below (a stream of
    2000 km looks, one per two frames at most, waits at most one frame): a 133 430 us look can
    launch only when the carry-in is at most 26 570 us (DEC-026 rule 7).
+3. Sustained streams of looks that cannot share a frame (DEC-027b): looks wider than
+   (F - 2g) / 2 = 49 900 us never pair (2 x 49 901 + g > F - g), and with search present two
+   non-search looks whose sum exceeds C cannot pair either. Such a stream is served at most one
+   look per frame whatever the order, so a sustained arrival rate above that is unstable at a
+   time-load of about 0.5 + e. This is the bin-packing limit of a non-pre-emptive frame packer,
+   not an ordering defect; the guard cannot fix it and Tier 1 admission (P07) must prevent it.
+   Pinned by `test_t2_03_exclusion_iii_...` (Physics case A: wait 10 after 30 frames, 20 after 60,
+   at window load 0.667).
 
 Load is sum(dwell + g) / F over the demands that arrive in any `age_promote` consecutive frames,
 search included.
