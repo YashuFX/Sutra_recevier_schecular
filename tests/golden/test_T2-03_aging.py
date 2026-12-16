@@ -1,18 +1,33 @@
-"""T2-03: aging. Golden source: GT_CORE.md (T2-03), DEC-027.
+"""T2-03: aging. Golden source: GT_CORE.md (T2-03), DEC-027, DEC-027a.
 
 "One search look deferred `NO_ROOM` in 3 frames running: in frame 4 it is ranked as `cued`; a
 property test: at offered load <= 0.8 no demand waits more than `age_promote` x 3 frames."
 
-The property is stated for looks that can be placed whole. DEC-027 / P3-N8 restrict the generator
-to dwell <= C = (1 - s) F; the Developer found that this is NOT enough (P04 S2, FINDING for the
-Reviewer and the Physics reviewer): a search look of 79 835 us behind a confirm look of 19 966 us
-ends 1 us past F - g, and confirm is never promoted, so a steady confirm stream (load about 0.2)
-keeps it `NO_ROOM` for as long as the stream lasts. That is fragmentation, not load, and the wait
-is bounded only by the stream (`test_t2_03_known_limit_...` pins it). The generator is therefore
-restricted further to dwell <= MAX_DWELL_US = 40 000 us (ASSUMPTION; 49 950 = (F - g) / 2 also
-holds but touches the bound, 9 frames). A 133 430 us look can launch only when the carry-in is
-at most 26 570 us (DEC-026 rule 7); long looks have their own launch-aware property below (a
-stream of 2000 km looks, one per two frames at most, waits at most one frame).
+**The property** (DEC-027a rule 7): at offered load <= 0.8 averaged over any `age_promote`-frame
+window (search included), no demand waits more than 3 x `age_promote` = 9 frames, for search
+dwell 1 000 ... F - g = 99 900 us and non-search dwell 1 000 ... C = 80 000 us (the default
+waveform table's 10-pulse dwells are drawn too), any class, deadline 0 ... 6 frames after arrival
+(a confirm look 1 ... 6). The bound is a budget: 2 x `age_promote` frames of normal aging (a
+search look is a track look at age 6) plus `age_promote` frames for the no-starvation guard's own
+queue. It is asserted by the property, not proven in closed form; the guard's guarantee G (the
+oldest starved look goes at offset 0 when nothing protected stands in front of it) is exact and
+unit-tested.
+
+**Why the guard exists** (P04-R1-F01 / PH01): without it the load average cannot see
+fragmentation. A look wider than W(1 - L)F/(W - 1) - g = 29 900 us can wait as long as a
+higher-ranked stream lasts although the load is <= 0.8 (a search look of 66 720 us behind one
+33 360 us track look per frame, 83 400 us behind 16 680 us; search 40 000 us behind two confirm
+looks of 29 901 us). Confirm is never promoted, so aging alone cannot help; DEC-027a walks a
+look that is `starve_age` = 2 x `age_promote` frames old ahead of the rest.
+
+**The two exclusions** (DEC-027a rule 8), not covered by the bound:
+1. A stream of CONFIRM looks each first offered in its own deadline frame (age 0, deadline = k)
+   keeps priority: it is protected from the guard (the last chance of its M-of-N window), so a
+   look behind it waits as long as that stream leaves no room. Pinned by
+   `test_t2_03_exclusion_...`; the generator never draws a confirm look due in its arrival frame.
+2. Non-search long looks (dwell > C), covered by the launch-aware property below (a stream of
+   2000 km looks, one per two frames at most, waits at most one frame): a 133 430 us look can
+   launch only when the carry-in is at most 26 570 us (DEC-026 rule 7).
 
 Load is sum(dwell + g) / F over the demands that arrive in any `age_promote` consecutive frames,
 search included.
@@ -24,9 +39,11 @@ import pytest
 from hypothesis import HealthCheck, given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
+from tests.fixtures.waveforms import DEFAULT_TABLE
 from tests.golden.tier2_fixture import GT_T2_CONFIG
-from tests.golden.tier2_sim import run_frames
+from tests.golden.tier2_sim import RunResult, run_frames
 
+from srs.domain.orbit.waveform import dwell_us
 from srs.domain.tier2.model import DeferReason, LookClass, LookDemand, promoted_class
 from srs.domain.tier2.pack import pack_frame
 from srs.domain.tier2.sequence import next_ages
@@ -39,7 +56,12 @@ WINDOW = CFG.age_promote  # the load window, in frames (DEC-027)
 MAX_WAIT_FRAMES = CFG.age_promote * 3  # GT_CORE T2-03
 MAX_LOAD = 0.8  # GT_CORE T2-03 (and 1 - the search share)
 LONG_US = 133_430  # 10 x PRI 13 343, the 2000 km class (DEC-023)
-MAX_DWELL_US = 40_000  # ASSUMPTION: generator limit under which the property holds (see above)
+N_PULSES = 10  # a candidate look (Tier 1 default, DEC-023)
+TABLE_DWELLS = (
+    tuple(  # the default waveform table's 10-pulse dwells (= Settings().waveform_table())
+        dwell_us(entry.waveform_id, N_PULSES, DEFAULT_TABLE) for entry in DEFAULT_TABLE.classes
+    )
+)
 DRAIN_FRAMES = 4 * MAX_WAIT_FRAMES
 
 
@@ -75,16 +97,22 @@ def test_t2_03_a_search_look_deferred_no_room_three_frames_running_ranks_cued_in
 
 def _arrivals(draw_frames: list[list[tuple[int, int, int]]]) -> list[list[LookDemand]]:
     """Turn drawn (class, dwell, deadline offset) triples into demands with unique ids, then drop
-    looks from the end of each frame until every `WINDOW`-frame window is at most `MAX_LOAD`."""
+    looks from the end of each frame until every `WINDOW`-frame window is at most `MAX_LOAD`.
+
+    The dwell is capped per class (search <= F - g, non-search <= C: every look can be placed
+    whole), a confirm look is due at least one frame after it arrives (offset 0 is the protected
+    exclusion, DEC-027a rule 8) and a search look has no deadline.
+    """
     classes = (LookClass.CONFIRM, LookClass.TRACK, LookClass.CUED, LookClass.SEARCH)
     frames: list[list[LookDemand]] = []
     next_id = 1
     for k, drawn in enumerate(draw_frames):
         looks: list[LookDemand] = []
-        for cls_index, dwell_us, due in drawn:
+        for cls_index, wanted_us, due in drawn:
             cls = classes[cls_index]
-            deadline = None if cls is LookClass.SEARCH else k + due
-            looks.append(LookDemand(next_id, next_id, cls, dwell_us, deadline, 1))
+            dwell = min(wanted_us, F - G if cls is LookClass.SEARCH else C)
+            deadline = None if cls is LookClass.SEARCH else k + max(due, int(cls is classes[0]))
+            looks.append(LookDemand(next_id, next_id, cls, dwell, deadline, 1))
             next_id += 1
         frames.append(looks)
         while looks and _window_load(frames) > MAX_LOAD:
@@ -100,13 +128,13 @@ def _window_load(frames: list[list[LookDemand]]) -> float:
 
 look_strategy = st.tuples(
     st.integers(0, 3),  # class
-    st.integers(1_000, MAX_DWELL_US),  # restricted beyond DEC-027's dwell <= C (see docstring)
-    st.integers(1, 6),  # deadline, frames after arrival
+    st.one_of(st.integers(1_000, F - G), st.sampled_from(TABLE_DWELLS)),  # capped per class
+    st.integers(0, 6),  # deadline, frames after arrival (a confirm look: 1 ... 6)
 )
 
 
 @given(frames=st.lists(st.lists(look_strategy, max_size=8), min_size=1, max_size=10))
-@hyp_settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@hyp_settings(max_examples=500, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 def test_t2_03_property_no_demand_waits_more_than_age_promote_times_three_frames(
     frames: list[list[tuple[int, int, int]]],
 ) -> None:
@@ -143,19 +171,116 @@ def test_t2_03_long_look_property_one_per_two_frames_with_search_waits_at_most_o
     assert [d for d in result.queue if d.dwell_us == LONG_US] == []
 
 
+# ---- regression and exclusion cases of DEC-027a (P04-R1-F01 / PH01) --------------------------
+
+
+def _stream_run(
+    search_us: int, stream: list[list[LookDemand]], extra: int = DRAIN_FRAMES
+) -> tuple[RunResult, int]:
+    """One search look (id 1) offered at frame 0 behind a stream; returns the run and its wait."""
+    arrivals = [list(frame) for frame in stream]
+    arrivals[0].append(LookDemand(1, 1, LookClass.SEARCH, search_us, None, 1))
+    total = len(arrivals) + extra
+    result = run_frames(arrivals, total, CFG)
+    return result, result.wait_frames(1, total - 1)
+
+
+def _per_frame(
+    frames: int, cls: LookClass, dwells: tuple[int, ...], offset: int
+) -> list[list[LookDemand]]:
+    """`dwells` looks every frame for `frames` frames, each due `offset` frames after arrival."""
+    return [
+        [
+            LookDemand(10_000 + 10 * k + n, 1, cls, dwell, k + offset, 1)
+            for n, dwell in enumerate(dwells)
+        ]
+        for k in range(frames)
+    ]
+
+
+def _max_full_window_load(frames: list[list[LookDemand]]) -> float:
+    """The largest load of any `WINDOW` consecutive frames of the run."""
+    return max(
+        sum(d.dwell_us + G for window in frames[i : i + WINDOW] for d in window) / (WINDOW * F)
+        for i in range(len(frames) - WINDOW + 1)
+    )
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+@pytest.mark.parametrize(
+    ("search_us", "stream_us"), [(66_720, 33_360), (83_400, 16_680)], ids=["case_A", "case_B"]
+)
+def test_t2_03_reviewer_cases_a_search_look_behind_a_track_stream_waits_starve_age(
+    search_us: int, stream_us: int, offset: int
+) -> None:
+    """P04-R1-F01: the search look of the 1000 / 1250 km class beside one track look per frame
+    never fits (stream + g + search > F - g) and track is promoted past it; the guard places it
+    at `starve_age` = 6 frames, however the stream is dated."""
+    stream = _per_frame(40, LookClass.TRACK, (stream_us,), offset)
+    assert stream_us + G + search_us > F - G  # the pair never fits in one frame
+    result, wait = _stream_run(search_us, stream)
+    assert wait == CFG.starve_age == 6
+    assert result.queue == ()
+    assert _max_full_window_load(stream) <= MAX_LOAD
+
+
+@pytest.mark.parametrize(
+    ("search_us", "confirm_us"), [(40_000, 29_901), (30_000, 34_951)], ids=["cx40k", "cx30k"]
+)
+def test_t2_03_physics_cx40k_search_look_behind_two_confirm_looks_per_frame(
+    search_us: int, confirm_us: int
+) -> None:
+    """Physics PH01: search 40 000 beside two 29 901 confirm looks (30 000 beside 2 x 34 951) per
+    frame, due one frame after arrival, 10 frames: it waited 10 > 9 before the guard."""
+    stream = _per_frame(10, LookClass.CONFIRM, (confirm_us, confirm_us), 1)
+    assert search_us + 2 * (confirm_us + G) + G > F - G  # the three never fit in one frame
+    result, wait = _stream_run(search_us, stream)
+    assert wait <= MAX_WAIT_FRAMES
+    assert result.queue == ()
+    assert _max_full_window_load(stream) <= MAX_LOAD  # the stream alone, any 3-frame window
+
+
 @pytest.mark.parametrize("stream_frames", [5, 15, 40])
-def test_t2_03_known_limit_a_wide_search_look_waits_as_long_as_a_confirm_stream_lasts(
+def test_t2_03_the_old_known_limit_case_now_waits_at_most_three_age_promote(
     stream_frames: int,
 ) -> None:
-    """The counterexample to DEC-027's `dwell <= C` generator: load stays at 0.67, the wait grows.
-
-    Confirm is never promoted, so one 19 966 us confirm look per frame always goes first and the
-    79 835 us search look then ends at 99 901 > F - g = 99 900. Pinned so the Reviewer sees it.
-    """
+    """The Developer's P04 S2 counterexample (once pinned as a known limit): a 79 835 us search
+    look behind one 19 966 us confirm look per frame, due one frame after arrival (19 966 + 100 +
+    79 835 = 99 901 > F - g). The guard places it after 6 to 7 frames."""
     first = [(0, 19_966, 1), (1, 60_035, 1), (3, 79_835, 1)]
     frames = [[], [], first, *([[(0, 19_966, 1)]] * stream_frames)]
     arrivals = _arrivals(frames)
     total = len(arrivals) + DRAIN_FRAMES + stream_frames
     result = run_frames(arrivals, total, CFG)
     wide_search_id = 3  # the third look of `first`
-    assert result.wait_frames(wide_search_id, total - 1) > stream_frames
+    assert result.wait_frames(wide_search_id, total - 1) <= MAX_WAIT_FRAMES
+    assert result.queue == ()
+
+
+@pytest.mark.parametrize("stream_frames", [5, 15, 40])
+def test_t2_03_exclusion_a_confirm_stream_due_in_its_own_frame_keeps_priority(
+    stream_frames: int,
+) -> None:
+    """DEC-027a rule 8 (i): a confirm look first offered in its own deadline frame (age 0,
+    deadline = k) is protected from the guard, so the 79 835 us search look behind one 19 966 us
+    such look per frame (99 901 > F - g) waits as long as the stream lasts: the stream is the
+    arrival frame plus `stream_frames` more, and the search look goes in the frame after it."""
+    length = stream_frames + 1
+    stream = _per_frame(length, LookClass.CONFIRM, (19_966,), 0)
+    result, wait = _stream_run(79_835, stream, extra=length + DRAIN_FRAMES)
+    assert wait > stream_frames
+    assert _max_full_window_load(stream) <= MAX_LOAD  # the load alone does not bound it
+    assert 1 not in {p.look_id for pack in result.packs[:length] for p in pack.placed}
+
+
+def test_t2_03_protecting_every_due_look_would_starve_but_the_first_offer_rule_waits_six() -> None:
+    """DEC-027a rule 5: two confirm looks per frame, Z 59 899 and Y 19 901 (due one frame after
+    arrival), one extra Y in frame 0 to start the chain, an 80 000 us search look at frame 0. Y is
+    deferred every frame and is due the next one; protecting it too (every due look) would keep
+    the search look out for the whole stream, the first-offer rule places it at wait 6."""
+    stream = _per_frame(40, LookClass.CONFIRM, (59_899, 19_901), 1)
+    stream[0].append(LookDemand(9_999, 1, LookClass.CONFIRM, 19_901, 1, 1))
+    assert 19_901 + G + 80_000 > F - G  # behind a Y the search look never fits
+    result, wait = _stream_run(80_000, stream)
+    assert wait == CFG.starve_age
+    assert result.queue == ()

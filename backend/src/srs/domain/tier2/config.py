@@ -20,6 +20,7 @@ from srs.domain.tier2.errors import Tier2ConfigInvalid
 from srs.domain.time.grid import frame_us_is_valid
 
 SPILL_OPTIONS = (0, 1)  # DEC-026: the board executes one boundary-crossing look per frame, or none
+STARVE_PROMOTION_STEPS = 2  # DEC-027a: starved at 2 x age_promote (search -> cued -> track)
 SPILL_LOOKS_PER_CAP_WINDOW = 2  # a spill look is placed over two frames: dwell + g <= 2 C
 
 
@@ -56,6 +57,15 @@ class Tier2Config:
         """C = floor((1 - s) F), exact: the most non-search dwell a frame may carry with search."""
         keep = 1 - Fraction(repr(self.search_min_share))
         return math.floor(keep * self.frame_us)
+
+    @property
+    def starve_age(self) -> int:
+        """The age of a starved demand: 2 x `age_promote` (DEC-027a rule 1), derived, not a key.
+
+        It is the age at which a search look has climbed the whole ladder (search, cued at
+        `age_promote`, track at 2 x `age_promote`) and is still waiting.
+        """
+        return STARVE_PROMOTION_STEPS * self.age_promote
 
 
 def check_placeable(config: Tier2Config, largest_dwell_us: int) -> None:

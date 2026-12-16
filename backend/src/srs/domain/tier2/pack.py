@@ -1,4 +1,4 @@
-"""`pack_frame`: fill one frame with looks, exactly as DEC-026 (P04 T2).
+"""`pack_frame`: fill one frame with looks, as DEC-026 plus the DEC-027a guard (P04 T2, R1 FIX).
 
 Ported in idea only from Sutra `event_planner/dwell_scheduler.py` (SUTRA = suTra_simulation, HEAD
 eec7469, READ-ONLY, EVT-04; RULES R1.6, N-C7): the EDF key (earliest deadline first) and the
@@ -23,6 +23,14 @@ Rules (DEC-026, numbered as there):
    non-search is placed any more (T2-05: C is `NO_ROOM`) and only search looks are placed, in
    front of it. Per demand the first failing test is the reason: `RX_LIMIT`, then `NO_ROOM`
    (spill chosen), then the spill / share tests, then `NO_ROOM` (no room).
+   **No-starvation guard (DEC-027a).** A demand is *starved* when its age is at least
+   `starve_age` = 2 x `age_promote` and it can be placed whole (any search look, or a non-search
+   look of dwell <= C; a long look is never guarded). A CONFIRM demand of age 0 whose deadline
+   frame is the current frame or earlier is *protected* (the last chance of its M-of-N window).
+   When something is starved the walk order is protected, then starved (oldest first, then the
+   key above), then the rest in the key order; otherwise the order above, bit for bit. Only the
+   order changes: every per-demand test is the same, so a starved look is placed at offset 0
+   whenever the carry-in is 0 and nothing protected stands in front of it.
 5. **Invariants** (typed error if broken): spill_out <= C, in-frame non-search <= K, a spill look
    starts inside the frame. The spill look starts at max(cursor, F - (K - n)), the earliest start
    the share allows, so the spill is the least it can be.
@@ -57,6 +65,37 @@ def walk_key(demand: LookDemand, config: Tier2Config) -> tuple[int, int, int, in
     rank = promoted_class(demand.cls, demand.age, config.age_promote)
     undated = demand.deadline_frame is None
     return (int(rank), int(undated), demand.deadline_frame or 0, -demand.age, demand.look_id)
+
+
+def is_starved(demand: LookDemand, config: Tier2Config) -> bool:
+    """DEC-027a rule 2: waiting `starve_age` frames and placeable whole (long looks never are)."""
+    if demand.age < config.starve_age:
+        return False
+    return demand.cls is LookClass.SEARCH or demand.dwell_us <= config.non_search_cap_us
+
+
+def is_protected(frame_k: int, demand: LookDemand) -> bool:
+    """DEC-027a rule 3: a CONFIRM look first offered in its own deadline frame (or later)."""
+    return (
+        demand.cls is LookClass.CONFIRM
+        and demand.age == 0
+        and demand.deadline_frame is not None
+        and demand.deadline_frame <= frame_k
+    )
+
+
+def walk_order(
+    frame_k: int, demands: Sequence[LookDemand], config: Tier2Config
+) -> list[LookDemand]:
+    """DEC-027a rule 4: the `walk_key` order, or protected, starved, rest when one is starved."""
+    ordered = sorted(demands, key=lambda d: walk_key(d, config))
+    starved = [d for d in ordered if is_starved(d, config)]
+    if not starved:
+        return ordered
+    protected = [d for d in ordered if is_protected(frame_k, d)]
+    starved.sort(key=lambda d: (-d.age, walk_key(d, config)))
+    front = {d.look_id for d in (*protected, *starved)}
+    return [*protected, *starved, *(d for d in ordered if d.look_id not in front)]
 
 
 def first_offset_us(carry_in_us: int, config: Tier2Config) -> int:
@@ -186,11 +225,11 @@ def _validate(demands: Sequence[LookDemand], carry_in_us: int, config: Tier2Conf
 def pack_frame(
     frame_k: int, demands: Sequence[LookDemand], carry_in_us: int, config: Tier2Config
 ) -> FramePack:
-    """Fill frame `frame_k` (DEC-026); deterministic: the order of `demands` does not matter."""
+    """Fill frame `frame_k` (DEC-026, DEC-027a); the order of `demands` does not matter."""
     _validate(demands, carry_in_us, config)
     search_present = any(demand.cls is LookClass.SEARCH for demand in demands)
     walk = _Walk.start(config, carry_in_us, search_present)
-    for demand in sorted(demands, key=lambda d: walk_key(d, config)):
+    for demand in walk_order(frame_k, demands, config):
         reason = walk.offer(demand)
         if reason is not None:
             walk.deferred.append(Deferral(demand.look_id, reason))
